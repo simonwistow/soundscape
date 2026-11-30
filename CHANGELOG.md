@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - Built with Go 1.27.4, for fixes to `net/http` (GO-2026-6859) and `crypto/x509` (GO-2026-6809).
+- Updated `golang.org/x/crypto`, `x/net` and `x/sys`, and `pion/transport`, to their latest versions; govulncheck had flagged the older ones, though soundscape never called the affected code.
 
 ## [0.4.0] - 2026-10-20
 
