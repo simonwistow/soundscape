@@ -7,3 +7,4 @@ run.sh
 .claude/settings.local.json
 .claude/.cc-writes/
 resume
+secrets/
