@@ -249,6 +249,13 @@ func (e *Engine) Process(timestamp int64, inputs map[string]float64) {
 	e.clock += dt
 
 	inputs = e.applyWeather(inputs, dt)
+	if obs, ok := e.output.(output.InputObserver); ok {
+		in := make(map[string]float64, len(inputs))
+		for k, v := range inputs {
+			in[k] = metrics.Clamp(v, 0, 1)
+		}
+		obs.OnInputs(time.Unix(timestamp, 0), in)
+	}
 
 	if !e.programsSent {
 		e.sendPrograms()

@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `--output lights:FILE` drives coloured lights from the theme's inputs, alongside the soundscape: a lights file binds each light to an input (or the input a sound follows) and a palette, so a lamp can drift from green to red as errors creep in, then brighten. Colours blend in OKLCH, so green to red goes through yellow rather than brown; `rise` and `fall` set how slowly a light follows; `max_brightness` and `quiet` hours keep it from glaring; and a light is only sent changes you'd see. `preview=true` shows the lights on the console, which is the only driver so far: Philips Hue comes next. See LIGHTS.md and `lights/study.yaml`.
+- `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
+
 ## [0.4.0] - 2026-10-20
 
 ### Added

@@ -6,12 +6,23 @@ package output
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/simonwistow/soundscape/internal/event"
 )
 
 type Output interface {
 	Send(event.Event) error
+}
+
+// InputObserver is implemented by outputs that want the theme's inputs,
+// not just its events, such as lights that drift with a whole input
+// rather than flash with each sound. The engine calls OnInputs once per
+// tick, after the mapping has conditioned the inputs into 0..1 and the
+// theme's weather has been added to them. in is the observer's to keep:
+// the engine doesn't touch it again.
+type InputObserver interface {
+	OnInputs(t time.Time, in map[string]float64)
 }
 
 // Console is a development backend that just prints events, so a theme can

@@ -20,6 +20,7 @@ import (
 	"github.com/simonwistow/soundscape/internal/audio"
 	"github.com/simonwistow/soundscape/internal/clock"
 	"github.com/simonwistow/soundscape/internal/fastly"
+	"github.com/simonwistow/soundscape/internal/lights"
 	"github.com/simonwistow/soundscape/internal/mapping"
 	"github.com/simonwistow/soundscape/internal/midi"
 	"github.com/simonwistow/soundscape/internal/osc"
@@ -128,6 +129,7 @@ func main() {
 	}
 
 	outs, err := buildOutput(th, specs, outputOptions{
+		mapping:   m,
 		soundFont: *soundFont,
 		clock:     clk,
 		seed:      *seed,
@@ -174,13 +176,17 @@ func main() {
 		r := &reloader{
 			themeFile: themeFile, mappingFile: mappingFile, sourceKind: srcSpec.Kind,
 			engine: engine, conditioner: conditioner, player: outs.player,
-			theme: th, mapping: m,
+			lights: outs.lights, theme: th, mapping: m,
 		}
 		if !themeFile.BuiltIn {
 			go watchFile(themeFile.Path, r.reloadTheme)
 		}
 		if !mappingFile.BuiltIn {
 			go watchFile(mappingFile.Path, r.reloadMapping)
+		}
+		for _, lo := range outs.lights {
+			lr := &lightsReloader{out: lo, mu: &r.mu, theme: &r.theme, mapping: &r.mapping}
+			go watchFile(lo.path, lr.reload)
 		}
 	}
 
@@ -203,6 +209,11 @@ func offline(specs []output.Spec) bool {
 	for _, spec := range specs {
 		switch spec.Kind {
 		case "file", "midi-file", "console", "telemetry":
+		case "lights":
+			// Real lights keep pace with the world; a preview needn't.
+			if preview, _ := previewLights(spec); !preview {
+				return false
+			}
 		default:
 			return false
 		}
@@ -436,6 +447,7 @@ func runValidate(args []string) {
 	fs := flag.NewFlagSet("validate", flag.ExitOnError)
 	sourceFlag := fs.String("source", "", "also check the mapping for this source against the theme")
 	mappingsFlag := fs.String("mappings", "", "also check this mapping (a name or a path) against the theme")
+	lightsFlag := fs.String("lights", "", "also check this lights file against the theme")
 	if err := checkRemovedFlags(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -443,7 +455,7 @@ func runValidate(args []string) {
 	fs.Parse(args)
 
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: soundscape validate [--source source] [--mappings mapping] <theme name or theme.yaml>")
+		fmt.Fprintln(os.Stderr, "usage: soundscape validate [--source source] [--mappings mapping] [--lights lights.yaml] <theme name or theme.yaml>")
 		os.Exit(2)
 	}
 	themeFile, err := assets.Theme(fs.Arg(0))
@@ -459,6 +471,7 @@ func runValidate(args []string) {
 		os.Exit(1)
 	}
 	issues := theme.Validate(th)
+	var checkedMapping mapping.Mapping
 
 	if *sourceFlag != "" || *mappingsFlag != "" {
 		var mappingFile assets.File
@@ -488,8 +501,22 @@ func runValidate(args []string) {
 				issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 			}
 		}
+		checkedMapping = m
 		for _, name := range mapping.Unbound(m, theme.Inputs(th)) {
 			issues = append(issues, fmt.Errorf("input %q is used by the theme but not provided by %s", name, mappingPath))
+		}
+	}
+
+	if *lightsFlag != "" {
+		cfg, err := lights.Load(assets.Disk{}, *lightsFlag)
+		if err != nil {
+			issues = append(issues, err)
+		} else {
+			// Without --source or --mappings, only the theme's own inputs
+			// are known.
+			for _, issue := range cfg.Check(lightChannels(th, checkedMapping)) {
+				issues = append(issues, fmt.Errorf("%s: %w", *lightsFlag, issue))
+			}
 		}
 	}
 
@@ -579,6 +606,8 @@ func (l *stringList) String() string     { return strings.Join(*l, " ") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 type outputOptions struct {
+	// mapping is the theme's, for lights to bind to its inputs.
+	mapping   mapping.Mapping
 	soundFont string
 	// clock times the outputs' notes: the wall clock, or a render's.
 	clock clock.Clock
@@ -595,6 +624,8 @@ type outputs struct {
 	player *sampler.Player
 	// mixer mixes the speakers and audio files, if there are any.
 	mixer *audio.Mixer
+	// lights are the lights outputs, for hot reloads to update.
+	lights []lightsOutput
 	// tick records a tick's raw metrics, for --output telemetry.
 	tick func(timestamp int64, metrics map[string]float64)
 	// close finishes everything; it's safe to call more than once.
@@ -613,6 +644,7 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 	var closers []func()
 	var player *sampler.Player
 	var mixer *audio.Mixer
+	var lightOuts []lightsOutput
 	soundFont := opts.soundFont
 
 	// Close whatever was already started if a later output fails.
@@ -643,6 +675,19 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 
 		case "console":
 			outs = append(outs, output.NewConsole())
+
+		case "lights":
+			lo, err := openLights(spec, th, opts.mapping)
+			if err != nil {
+				return fail(err)
+			}
+			lightOuts = append(lightOuts, lo)
+			outs = append(outs, lo.lights)
+			closers = append(closers, func() {
+				if err := lo.lights.Close(); err != nil {
+					log.Printf("lights: %v", err)
+				}
+			})
 
 		case "telemetry":
 			recordingTelemetry = true
@@ -824,7 +869,7 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 		})
 	}
 
-	return &outputs{events: events, player: player, mixer: mixer, tick: tick, close: closeAll}, nil
+	return &outputs{events: events, player: player, mixer: mixer, lights: lightOuts, tick: tick, close: closeAll}, nil
 }
 
 // watchFile polls path once a second and calls apply when it changes.
@@ -859,6 +904,7 @@ type reloader struct {
 	engine      *theme.Engine
 	conditioner *mapping.Conditioner
 	player      *sampler.Player
+	lights      []lightsOutput
 
 	mu      sync.Mutex
 	theme   theme.Theme
@@ -886,6 +932,7 @@ func (r *reloader) reloadTheme() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	warnUnbound(r.mapping, newTheme)
+	r.warnLights(newTheme, r.mapping)
 	r.engine.Reload(newTheme)
 	r.theme = newTheme
 	log.Printf("hot reload: %s: reloaded (%d sounds)", r.themeFile, len(newTheme.Sounds))
@@ -906,10 +953,25 @@ func (r *reloader) reloadMapping() error {
 		return fmt.Errorf("Prometheus queries changed; restart to apply them (keeping previous mapping)")
 	}
 	warnUnbound(m, r.theme)
+	r.warnLights(r.theme, m)
 	r.conditioner.Reload(m)
 	r.mapping = m
 	log.Printf("hot reload: %s: reloaded (%d inputs)", r.mappingFile, len(m.Inputs))
 	return nil
+}
+
+// warnLights warns about lights bindings a new theme or mapping leaves
+// without a channel, and tells the lights which input each sound follows.
+func (r *reloader) warnLights(th theme.Theme, m mapping.Mapping) {
+	ch := lightChannels(th, m)
+	for _, lo := range r.lights {
+		if cfg, err := lights.Load(assets.Disk{}, lo.path); err == nil {
+			for _, issue := range cfg.Check(ch) {
+				log.Printf("warning: %s: %v (it'll read as 0)", lo.path, issue)
+			}
+		}
+		lo.lights.SetSounds(ch.Sounds)
+	}
 }
 
 func sameQueries(a, b mapping.Mapping) bool {

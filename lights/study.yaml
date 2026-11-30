@@ -1,0 +1,21 @@
+# Lights for the study: the Signe lamp follows trouble, drifting from
+# green to red as errors creep in, then brightening if they keep coming.
+#
+#   soundscape --output speakers --output lights:lights/study.yaml
+#   soundscape --output speakers --output lights:lights/study.yaml,preview=true   # no hardware
+#
+# See LIGHTS.md for the format.
+
+fixtures:
+  signe: { driver: hue, light: "Study Hue Lamp", max_brightness: 0.8 }
+
+palettes:
+  health:   # green -> red first, then brighter
+    - { at: 0.0, color: "#2ecc40", brightness: 0.25 }
+    - { at: 0.5, color: "#ff4136", brightness: 0.25 }
+    - { at: 1.0, color: "#ff4136", brightness: 1.0 }
+
+bindings:
+  - { fixture: signe, input: trouble, palette: health, rise: 60s, fall: 5m }
+
+quiet: { from: "23:00", to: "07:00", max_brightness: 0.1 }

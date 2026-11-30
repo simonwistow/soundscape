@@ -18,6 +18,8 @@ A Go-based generative soundscape driven by live telemetry. Busy systems sound li
           +----> SoundFont synth -> speakers (optional, needs an .sf2 file)
           |
           +----> MIDI -> a synth or DAW, live, and/or a .mid file (optional)
+          |
+          +----> lights: coloured lamps that drift with the inputs (optional, see LIGHTS.md)
 
 Themes say what things sound like, and mappings say what data drives them, so any theme can be
 played from any source. Both are YAML, not Go code.
@@ -285,6 +287,7 @@ than once to send it to several places at once:
 | `midi-file:PATH` | writes note and cc sounds to a Standard MIDI File |
 | `osc:HOST:PORT[,prefix=/PREFIX]` | sends every event as an OSC message over UDP |
 | `telemetry:PATH[,format=jsonl\|csv]` | records the source's raw metrics, for `--source file:` to replay |
+| `lights:PATH[,preview=true]` | drives coloured lights from the theme's inputs, as the lights file says (see [LIGHTS.md](LIGHTS.md)); `preview=true` shows them on the console |
 | `console` | prints every event |
 
 Options follow the target after commas, as `key=value`. Without `speakers` (say, with just
@@ -478,10 +481,12 @@ real recordings are ready:
     internal/sampler     WAV sample-player output backend
     internal/midi        MIDI output backends: live (RtMidi) and Standard MIDI File
     internal/osc         OSC output over UDP
+    internal/lights      lights output: fixtures, palettes, easing, and drivers (console so far)
     cmd/soundscape       CLI
     cmd/gensamples       placeholder sample asset generator
     internal/cmd/changelog  CHANGELOG.md linting and release tooling (see RELEASING.md)
     mappings/            bundled mappings, one per source
+    lights/              example lights files
     themes/              bundled themes
     builtin.go           builds themes/ and mappings/ into the binary, with -tags embed
 
@@ -495,7 +500,9 @@ backend. To add a source, implement `Run(ctx, emit)` and add a case to `cmd/soun
 speakers and files get one `audio.Mixer`: the sample player, whenever the theme references any
 `sample_group`, and the SoundFont synth, if `--soundfont` is given, render into it. Every
 backend that takes events runs at once via `output.Multi`. With none, it falls back to the
-text-only Console backend.
+text-only Console backend. An output that also wants the inputs themselves, not just events
+(lights, which drift with a whole input), implements `output.InputObserver`, and the engine hands
+it the conditioned inputs, weather included, every tick.
 
 ## Next steps
 

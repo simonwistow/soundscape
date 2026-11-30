@@ -1,0 +1,100 @@
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/simonwistow/soundscape/internal/clock"
+	"github.com/simonwistow/soundscape/internal/lights"
+	"github.com/simonwistow/soundscape/internal/mapping"
+	"github.com/simonwistow/soundscape/internal/output"
+	"github.com/simonwistow/soundscape/internal/theme"
+)
+
+type recordingDriver struct{ frames []lights.Frame }
+
+func (d *recordingDriver) Fixtures() []lights.FixtureInfo {
+	return []lights.FixtureInfo{{Name: "lamp", Pixels: 1}}
+}
+func (d *recordingDriver) Apply(_ context.Context, f lights.Frame) error {
+	d.frames = append(d.frames, f)
+	return nil
+}
+func (d *recordingDriver) Close() error { return nil }
+
+// One engine drives an event output (OSC) and lights together: the OSC
+// listener gets the theme's events, and the lights get its inputs.
+func TestLightsAlongsideAnotherOutput(t *testing.T) {
+	drv := &recordingDriver{}
+	lights.Register("recording", func([]lights.FixtureSpec) (lights.Driver, error) { return drv, nil })
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "l.yaml")
+	if err := os.WriteFile(path, []byte(`
+fixtures: { lamp: { driver: recording } }
+bindings: [ { fixture: lamp, input: trouble, color: "#ff0000" } ]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	th := theme.Theme{Name: "t", Sounds: []theme.Sound{{
+		Name: "gauge", Type: "continuous", Output: "cc", Input: "activity", MinValue: 0, MaxValue: 1,
+	}}}
+	var specs []output.Spec
+	for _, v := range []string{"osc:" + conn.LocalAddr().String(), "lights:" + path} {
+		s, err := output.ParseSpec(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		specs = append(specs, s)
+	}
+	// The theme doesn't use trouble, but the mapping provides it.
+	m := mapping.Mapping{Inputs: map[string]mapping.Input{"activity": {}, "trouble": {}}}
+	outs, err := buildOutput(th, specs, outputOptions{mapping: m, clock: clock.Real{}, seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outs.close()
+
+	engine := theme.NewEngineWithSeed(th, outs.events, 1)
+	engine.Process(1000, map[string]float64{"activity": 0.5, "trouble": 0.4})
+
+	if len(drv.frames) != 1 {
+		t.Fatalf("lights got %d frames, want 1", len(drv.frames))
+	}
+	if b := drv.frames[0].Fixtures["lamp"][0].Brightness; b != 0.4 {
+		t.Errorf("lamp brightness = %v, want trouble's 0.4", b)
+	}
+	buf := make([]byte, 1024)
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, _, err := conn.ReadFrom(buf)
+	if err != nil {
+		t.Fatalf("OSC got nothing: %v", err)
+	}
+	if !strings.Contains(string(buf[:n]), "gauge") {
+		t.Errorf("OSC message %q isn't the gauge's", buf[:n])
+	}
+}
+
+func TestOfflineOnlyForLightsPreviews(t *testing.T) {
+	for v, want := range map[string]bool{
+		"lights:l.yaml":              false,
+		"lights:l.yaml,preview=true": true,
+	} {
+		s, _ := output.ParseSpec(v)
+		if got := offline([]output.Spec{s}); got != want {
+			t.Errorf("offline(%s) = %v, want %v", v, got, want)
+		}
+	}
+}
