@@ -13,6 +13,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `mode: pulse` flashes a light with a sound's events, as bright as each is loud, fading over `decay`; a lights file's `delay` holds pulses back to line them up with the sound. `lights/study-pulse.yaml` flashes a lamp with the forest's birds.
 - `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
 
+### Security
+
+- Built with Go 1.27.4, for fixes to `net/http` (GO-2026-6859) and `crypto/x509` (GO-2026-6809).
+
 ## [0.4.0] - 2026-10-20
 
 ### Added
