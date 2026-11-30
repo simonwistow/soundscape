@@ -1,0 +1,20 @@
+# The study's Signe flashes warm white with every bird in the forest, as
+# bright as each call is loud, over the Hue Entertainment API. Make an
+# entertainment area holding the lamp in the Hue app first.
+#
+#   soundscape --theme forest --output speakers --output lights:lights/study-pulse.yaml
+#
+# A lamp streaming to an entertainment area ignores ordinary commands, so
+# this and lights/study.yaml can't drive the same light at once. When the
+# soundscape stops, the lamp goes back to what it showed before.
+
+# Sound takes longer to reach the ear than light the eye (the audio
+# buffer, and more for Bluetooth headphones). 60ms lined the flashes up
+# with the birds where this was tuned; tune it by eye, as it reloads live.
+delay: 60ms
+
+fixtures:
+  signe: { driver: hue-entertainment, area: "Study Entertainment", light: "Study Hue Lamp" }
+
+bindings:
+  - { fixture: signe, sound: birds, mode: pulse, color: "#ffd27f", decay: 300ms }

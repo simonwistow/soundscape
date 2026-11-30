@@ -14,8 +14,56 @@ Each line shows every fixture's colour, its brightness as a bar in that colour, 
 `*` marks the fixtures that changed. Lights run in real time, except a preview, which can render
 as fast as the other offline outputs.
 
-**Status:** the console is the only driver so far. Philips Hue (gradual colour changes), then Hue
-pulses in time with sounds, WLED LED strips and an Elgato Stream Deck are planned (see `HUE.md`).
+Drivers so far: `console`, `hue` (Philips Hue, for slow ambient changes) and `hue-entertainment`
+(Philips Hue's streaming API, fast enough to flash in time with sounds). LED strips (WLED) and an
+Elgato Stream Deck may follow.
+
+Two examples come with soundscape: `lights/study.yaml` turns a Hue lamp from green to red as
+errors creep in, and `lights/study-pulse.yaml` flashes it with the forest's birds.
+
+## Philips Hue
+
+### Pairing
+
+    soundscape hue-pair --bridge 192.168.1.20
+
+prints a prompt to press the round link button on top of the bridge. Once you have, it saves the
+bridge's address, its certificate's fingerprint and two keys to `secrets/credentials`, readable by
+you alone. Every later connection checks the certificate against the saved fingerprint. The Hue
+app shows the bridge's address under Settings > My Hue System. Keep the file out of version control.
+`$HUE_CREDENTIALS` names another file, and `$HUE_BRIDGE`, `$HUE_APP_KEY`, `$HUE_CLIENT_KEY` and
+`$HUE_CERT_SHA256` override what's in it. `hue-pair --pin` saves just the certificate's
+fingerprint, for credentials made some other way.
+
+    soundscape lights-list
+
+lists the bridge's lights, rooms, zones and entertainment areas, with the names a lights file uses.
+
+### `driver: hue`
+
+```yaml
+fixtures:
+  lamp: { driver: hue, light: "Study Hue Lamp", interval: 2s }
+```
+
+`light` is a light's name or id. The lamp gets a new colour at most every `interval` (default
+`2s`), and fades to it over that time by itself, so slow changes look smooth while the bridge,
+which takes about ten light commands a second, has room to spare. A colour replaces a gradient
+lamp's gradient. A white light takes just the brightness, and brightness 0 turns a light off.
+
+### `driver: hue-entertainment`
+
+```yaml
+fixtures:
+  lamp: { driver: hue-entertainment, area: "Study Entertainment", light: "Study Hue Lamp" }
+```
+
+Streams colours to an entertainment area (make one in the Hue app, under Settings > Entertainment
+areas) about fifty times a second, over DTLS. This is what pulses need: a REST command takes too
+long to land. `area` names the area. `light` picks a light in it, whose channels become the
+fixture's pixels (a gradient lamp has several). Without `light`, the fixture is the whole area.
+A bridge streams to one area at a time. While it streams, the area's lights ignore everything
+else, the Hue app included. When soundscape stops, they go back to what they showed before.
 
 ## The lights file
 
@@ -61,12 +109,31 @@ Each binding drives one fixture from a channel:
 | `palette` | the palette to colour it from |
 | `color` | instead of a palette: one colour, at a brightness that follows the value |
 | `rise`, `fall` | how slowly the light follows its value up and down, on top of the mapping's smoothing, e.g. `60s`, `5m` |
-| `mode` | `ambient`, the default; `pulse`, which flashes with a sound's events, isn't supported yet |
+| `mode` | `ambient`, the default, or `pulse` |
+| `decay` | in pulse mode, how quickly a flash fades (default `400ms`) |
 
 `rise` and `fall` are time constants, as for weather's `build` and `clear`. The light gets about
 two thirds of the way to a new value after one, and nearly all the way after three. A slow `fall`
 lets errors creep in and take longer to clear. With neither, a light follows its value tick by
 tick. Binding to a weather input such as the forest's `storm` gives a slow life for free.
+
+### Pulses
+
+`mode: pulse` flashes a fixture with a sound's events instead of following an input: each note or
+sample flashes as bright as it's loud (or that far along the palette), then fades with time
+constant `decay`. A brighter flash isn't cut short by a quieter one that follows it. Looping
+samples and cc sounds are levels, not events, so they don't flash. Pulses want
+`hue-entertainment`. Other drivers show them only as fast as they update.
+
+Sound takes longer to reach your ears than light takes to reach your eyes: the audio buffer adds
+about a tenth of a second, and Bluetooth headphones more. So the lights file's top-level `delay`
+holds pulses back to match:
+
+```yaml
+delay: 60ms
+```
+
+It reloads live, so it's quickest to tune by eye while the soundscape plays.
 
 ### Quiet hours
 

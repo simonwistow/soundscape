@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 func init() {
@@ -15,6 +16,9 @@ func init() {
 		return newConsole(consoleOut, fixtures), nil
 	})
 }
+
+// consoleRate is the console's fastest update.
+const consoleRate = 200 * time.Millisecond
 
 // consoleOut is where the console driver writes; tests swap it.
 var consoleOut io.Writer = os.Stdout
@@ -33,7 +37,8 @@ type console struct {
 func newConsole(w io.Writer, specs []FixtureSpec) *console {
 	c := &console{w: w, shown: map[string]Pixel{}}
 	for _, s := range specs {
-		c.fixtures = append(c.fixtures, FixtureInfo{Name: s.Name, Pixels: 1, Gamut: GamutSRGB})
+		// Pulses would print a line every few milliseconds otherwise.
+		c.fixtures = append(c.fixtures, FixtureInfo{Name: s.Name, Pixels: 1, Gamut: GamutSRGB, MaxRate: consoleRate})
 	}
 	return c
 }

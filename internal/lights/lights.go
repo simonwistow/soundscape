@@ -50,21 +50,48 @@ type Lights struct {
 
 	state map[string]*fixtureState // by fixture name
 	last  time.Time
+
+	// now is the time pulses are drawn at; time.Now, except in tests.
+	now func() time.Time
+	// stopPulses ends the pulse loop, when one is running.
+	stopPulses chan struct{}
+	pulsesDone chan struct{}
 }
 
 type fixtureState struct {
-	value   float64 // the binding's eased value
+	value   float64 // an ambient binding's eased value
 	started bool
-	sent    *Pixel // the last pixel sent, if any
+	level   float64 // a pulse binding's flash, as of levelAt
+	levelAt time.Time
+	flashes []flash // flashes held back by the config's delay
+	sent    *Pixel  // the last pixel sent, if any
 	sentAt  time.Time
 }
 
+// flash is a pulse to show at a time.
+type flash struct {
+	at        time.Time
+	intensity float64
+}
+
+// maxFlashes bounds the flashes waiting on a delay, against a flood.
+const maxFlashes = 256
+
+const (
+	// pulseTick is how often pulses are drawn: faster than the 25 Hz the
+	// Hue Entertainment API shows.
+	pulseTick = 25 * time.Millisecond
+	// defaultDecay is how quickly a flash fades, when a binding doesn't say.
+	defaultDecay = 400 * time.Millisecond
+)
+
 // New opens the drivers cfg names and returns a lights output.
 func New(cfg Config, opts Options) (*Lights, error) {
-	l := &Lights{cfg: cfg, preview: opts.Preview, sounds: opts.Sounds, state: map[string]*fixtureState{}}
+	l := &Lights{cfg: cfg, preview: opts.Preview, sounds: opts.Sounds, state: map[string]*fixtureState{}, now: time.Now}
 	if err := l.open(cfg); err != nil {
 		return nil, err
 	}
+	l.startPulses()
 	return l, nil
 }
 
@@ -115,6 +142,7 @@ func (l *Lights) Reload(cfg Config) error {
 		st.sent = nil
 	}
 	l.cfg = cfg
+	l.startPulses()
 	return nil
 }
 
@@ -125,9 +153,133 @@ func (l *Lights) SetSounds(sounds map[string]string) {
 	l.sounds = maps.Clone(sounds)
 }
 
-// Send takes the theme's events. Ambient lights only need inputs, so for
-// now it ignores them; pulse mode will use them.
-func (l *Lights) Send(event.Event) error { return nil }
+// Send flashes the pulse bindings for the sound an event comes from: as
+// bright as the note or sample is loud, fading with the binding's decay.
+// Looping samples and controls are a sound's level, not events, so they
+// don't flash anything.
+func (l *Lights) Send(e event.Event) error {
+	var actor string
+	var intensity float64
+	switch ev := e.(type) {
+	case event.Note:
+		actor, intensity = ev.Actor, float64(ev.Velocity)/127
+	case event.Sample:
+		if ev.Loop {
+			return nil
+		}
+		actor, intensity = ev.Actor, ev.Velocity
+	default:
+		return nil
+	}
+	intensity = clamp01(intensity)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	for _, b := range l.cfg.Bindings {
+		if b.Mode != "pulse" || b.Sound != actor {
+			continue
+		}
+		st := l.stateFor(b.Fixture)
+		if len(st.flashes) < maxFlashes {
+			st.flashes = append(st.flashes, flash{at: now.Add(l.cfg.Delay), intensity: intensity})
+		}
+		// Without a delay, show it at once rather than at the next draw.
+		catchUp(st, b, now)
+	}
+	return nil
+}
+
+// catchUp takes in the flashes that are due by t, each as bright as it
+// is or as what's left of the flash before, whichever is brighter.
+func catchUp(st *fixtureState, b Binding, t time.Time) {
+	n := 0
+	for _, f := range st.flashes {
+		if f.at.After(t) {
+			break
+		}
+		st.level = math.Max(decayed(st, b, f.at), f.intensity)
+		st.levelAt = f.at
+		n++
+	}
+	st.flashes = st.flashes[n:]
+}
+
+// decayed is a pulse binding's flash level, faded to t.
+func decayed(st *fixtureState, b Binding, t time.Time) float64 {
+	if st.levelAt.IsZero() {
+		return 0
+	}
+	tau := b.Decay
+	if tau <= 0 {
+		tau = defaultDecay
+	}
+	dt := math.Max(0, t.Sub(st.levelAt).Seconds())
+	return st.level * math.Exp(-dt/tau.Seconds())
+}
+
+func (l *Lights) stateFor(fixture string) *fixtureState {
+	st := l.state[fixture]
+	if st == nil {
+		st = &fixtureState{}
+		l.state[fixture] = st
+	}
+	return st
+}
+
+// startPulses runs the pulse loop while there are pulse bindings, and
+// stops it when there aren't. The caller holds l.mu, or is New.
+func (l *Lights) startPulses() {
+	want := false
+	for _, b := range l.cfg.Bindings {
+		if b.Mode == "pulse" {
+			want = true
+		}
+	}
+	running := l.stopPulses != nil
+	switch {
+	case want && !running && runPulseLoop:
+		l.stopPulses, l.pulsesDone = make(chan struct{}), make(chan struct{})
+		go l.pulseLoop(l.stopPulses, l.pulsesDone)
+	case !want && running:
+		close(l.stopPulses)
+		l.stopPulses = nil // the loop finishes once it gets the lock
+	}
+}
+
+// runPulseLoop is false in tests that draw pulses themselves.
+var runPulseLoop = true
+
+func (l *Lights) pulseLoop(stop, done chan struct{}) {
+	defer close(done)
+	t := time.NewTicker(pulseTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			l.drawPulses()
+		}
+	}
+}
+
+// drawPulses sends every pulse binding's current flash.
+func (l *Lights) drawPulses() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	frames := map[Driver]Frame{}
+	for _, b := range l.cfg.Bindings {
+		if b.Mode != "pulse" {
+			continue
+		}
+		st := l.stateFor(b.Fixture)
+		catchUp(st, b, now)
+		l.queue(frames, b, st, l.pixel(b, decayed(st, b, now), now), now)
+	}
+	l.apply(frames)
+}
 
 // OnInputs eases every bound fixture towards its channel's value and
 // sends the ones that have changed perceptibly to their drivers.
@@ -143,17 +295,16 @@ func (l *Lights) OnInputs(t time.Time, in map[string]float64) {
 
 	frames := map[Driver]Frame{}
 	for _, b := range l.cfg.Bindings {
+		if b.Mode == "pulse" {
+			continue
+		}
 		input := b.Input
 		if b.Sound != "" {
 			input = l.sounds[b.Sound]
 		}
 		target := clamp01(in[input])
 
-		st := l.state[b.Fixture]
-		if st == nil {
-			st = &fixtureState{}
-			l.state[b.Fixture] = st
-		}
+		st := l.stateFor(b.Fixture)
 		if !st.started {
 			// Show where things are now rather than fading up from dark.
 			st.value, st.started = target, true
@@ -165,31 +316,38 @@ func (l *Lights) OnInputs(t time.Time, in map[string]float64) {
 			st.value = ease(st.value, target, dt, tau)
 		}
 
-		px := l.pixel(b, st.value, t)
-		info := l.info[b.Fixture]
-		if st.sent != nil {
-			// A clock that went backwards shouldn't hold updates up.
-			since := t.Sub(st.sentAt)
-			if (since >= 0 && since < info.MaxRate) || !perceptible(*st.sent, px) {
-				continue
-			}
-		}
-
-		n := max(info.Pixels, 1)
-		pixels := make([]Pixel, n)
-		for i := range pixels {
-			pixels[i] = px
-		}
-		d := l.owner[b.Fixture]
-		f, ok := frames[d]
-		if !ok {
-			f = Frame{Time: t, Fixtures: map[string][]Pixel{}}
-			frames[d] = f
-		}
-		f.Fixtures[b.Fixture] = pixels
-		st.sent, st.sentAt = &px, t
+		l.queue(frames, b, st, l.pixel(b, st.value, t), t)
 	}
+	l.apply(frames)
+}
 
+// queue adds px for b's fixture to its driver's frame, unless the change
+// wouldn't show or the driver had an update too recently.
+func (l *Lights) queue(frames map[Driver]Frame, b Binding, st *fixtureState, px Pixel, t time.Time) {
+	info := l.info[b.Fixture]
+	if st.sent != nil {
+		// A clock that went backwards shouldn't hold updates up.
+		since := t.Sub(st.sentAt)
+		if (since >= 0 && since < info.MaxRate) || !perceptible(*st.sent, px) {
+			return
+		}
+	}
+	pixels := make([]Pixel, max(info.Pixels, 1))
+	for i := range pixels {
+		pixels[i] = px
+	}
+	d := l.owner[b.Fixture]
+	f, ok := frames[d]
+	if !ok {
+		f = Frame{Time: t, Fixtures: map[string][]Pixel{}}
+		frames[d] = f
+	}
+	f.Fixtures[b.Fixture] = pixels
+	st.sent, st.sentAt = &px, t
+}
+
+// apply hands each driver its frame.
+func (l *Lights) apply(frames map[Driver]Frame) {
 	for _, d := range l.drivers {
 		f, ok := frames[d]
 		if !ok {
@@ -268,6 +426,14 @@ func perceptible(a, b Pixel) bool {
 // drivers.
 func (l *Lights) Close() error {
 	l.mu.Lock()
+	if l.stopPulses != nil {
+		close(l.stopPulses)
+		l.stopPulses = nil
+		done := l.pulsesDone
+		l.mu.Unlock()
+		<-done
+		l.mu.Lock()
+	}
 	defer l.mu.Unlock()
 	var first error
 	for _, d := range l.drivers {

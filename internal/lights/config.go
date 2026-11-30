@@ -29,6 +29,10 @@ type Config struct {
 	Palettes map[string]Palette `yaml:"palettes"`
 	Bindings []Binding          `yaml:"bindings"`
 	Quiet    *Quiet             `yaml:"quiet"`
+	// Delay holds pulses back, to line them up with sound that takes
+	// longer to reach the ear (an audio buffer, Bluetooth headphones)
+	// than light takes to reach the eye.
+	Delay time.Duration `yaml:"delay"`
 }
 
 // Fixture is one fixture's entry: its driver, an optional brightness cap,
@@ -93,7 +97,11 @@ type Stop struct {
 // smoothing. A Color instead of a palette shows that colour, at a
 // brightness that follows the value.
 //
-// Pulse mode, flashing with a sound's events, isn't supported yet.
+// In pulse mode the fixture flashes with a sound's events instead, as
+// bright as each note or sample is loud (or the palette's colour for
+// that), fading away with time constant Decay (default 400ms). Pulses
+// want a driver that updates many times a second, such as
+// hue-entertainment.
 type Binding struct {
 	Fixture string        `yaml:"fixture"`
 	Input   string        `yaml:"input"`
@@ -216,7 +224,9 @@ func (c *Config) validate() []error {
 		switch b.Mode {
 		case "", "ambient":
 		case "pulse":
-			add("%s: mode pulse isn't supported yet", where)
+			if b.Sound == "" {
+				add("%s: mode pulse flashes with a sound's events, so it needs a sound", where)
+			}
 		default:
 			add("%s: mode %q should be ambient or pulse", where, b.Mode)
 		}
@@ -237,6 +247,10 @@ func (c *Config) validate() []error {
 		if b.Rise < 0 || b.Fall < 0 || b.Decay < 0 {
 			add("%s: rise, fall and decay can't be negative", where)
 		}
+	}
+
+	if c.Delay < 0 || c.Delay > 5*time.Second {
+		add("delay %v should be from 0 to 5s", c.Delay)
 	}
 
 	if q := c.Quiet; q != nil {

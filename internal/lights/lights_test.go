@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/simonwistow/soundscape/internal/event"
 )
 
 // fakeDriver records the frames it's given. The "fake" driver hands out
@@ -191,7 +193,7 @@ palettes:
 	cases := map[string]struct{ yaml, want string }{
 		"unknown key":        {base + "binding: []\n", "field binding not found"},
 		"unknown fixture":    {base + "bindings: [ { fixture: desk, input: trouble, color: \"#ffffff\" } ]\n", `no fixture "desk"`},
-		"pulse":              {base + "bindings: [ { fixture: lamp, sound: birds, mode: pulse, color: \"#ffffff\" } ]\n", "pulse isn't supported yet"},
+		"pulse on an input":  {base + "bindings: [ { fixture: lamp, input: trouble, mode: pulse, color: \"#ffffff\" } ]\n", "needs a sound"},
 		"two bindings":       {base + "bindings: [ { fixture: lamp, input: a, palette: p }, { fixture: lamp, input: b, palette: p } ]\n", "already driven by binding 1"},
 		"input and sound":    {base + "bindings: [ { fixture: lamp, input: a, sound: b, palette: p } ]\n", "not both or neither"},
 		"no colour":          {base + "bindings: [ { fixture: lamp, input: a } ]\n", "give a palette or a color"},
@@ -409,6 +411,140 @@ func TestPreviewUsesTheConsole(t *testing.T) {
 func TestUnknownDriver(t *testing.T) {
 	_, err := New(load(t, strings.Replace(healthYAML, "driver: fake", "driver: hue", 1)), Options{})
 	if err == nil || !strings.Contains(err.Error(), `no "hue" driver`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+const pulseYAML = `
+fixtures: { lamp: { driver: fake } }
+bindings: [ { fixture: lamp, sound: birds, mode: pulse, color: "#ffffff", decay: 400ms } ]
+`
+
+// pulseLights is a lights output with pulse bindings, drawn by hand on a
+// clock the test moves.
+func pulseLights(t *testing.T, yaml string) (*Lights, *fakeDriver, *time.Time) {
+	t.Helper()
+	runPulseLoop = false
+	t.Cleanup(func() { runPulseLoop = true })
+	l, d := newLights(t, yaml, Options{})
+	now := at(0)
+	l.now = func() time.Time { return now }
+	return l, d, &now
+}
+
+func TestPulseFlashesAndDecays(t *testing.T) {
+	l, d, now := pulseLights(t, pulseYAML)
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b != 0 {
+		t.Fatalf("before any event brightness = %v, want 0", b)
+	}
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 0.8})
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; math.Abs(b-0.8) > 1e-9 {
+		t.Errorf("on the event brightness = %v, want its velocity 0.8", b)
+	}
+	*now = now.Add(400 * time.Millisecond)
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; math.Abs(b-0.8*math.Exp(-1)) > 1e-6 {
+		t.Errorf("one decay later brightness = %v, want %v", b, 0.8*math.Exp(-1))
+	}
+	*now = now.Add(3 * time.Second)
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b > 0.01 {
+		t.Errorf("long after, brightness = %v, want it faded out", b)
+	}
+}
+
+func TestPulseIgnoresOtherEvents(t *testing.T) {
+	l, d, _ := pulseLights(t, pulseYAML)
+	_ = l.Send(event.Sample{Actor: "river", Velocity: 1})
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 1, Loop: true})
+	_ = l.Send(event.Control{Actor: "birds", Value: 1})
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b != 0 {
+		t.Errorf("brightness = %v after another sound, a loop and a control; want 0", b)
+	}
+	_ = l.Send(event.Note{Actor: "birds", Velocity: 127})
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b != 1 {
+		t.Errorf("after a full-velocity note brightness = %v, want 1", b)
+	}
+}
+
+func TestPulseTakesTheBrighterFlash(t *testing.T) {
+	l, d, now := pulseLights(t, pulseYAML)
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 1})
+	*now = now.Add(100 * time.Millisecond)
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 0.1})
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b < 0.7 {
+		t.Errorf("a quiet event cut a loud one's flash short: brightness %v", b)
+	}
+}
+
+func TestPulseAndAmbientTogether(t *testing.T) {
+	l, d, _ := pulseLights(t, `
+fixtures: { lamp: { driver: fake }, shelf: { driver: fake } }
+bindings:
+  - { fixture: lamp, input: trouble, color: "#ff0000" }
+  - { fixture: shelf, sound: birds, mode: pulse, color: "#ffffff" }
+`)
+	l.OnInputs(at(0), map[string]float64{"trouble": 0.5})
+	if _, ok := d.frames[len(d.frames)-1].Fixtures["shelf"]; ok {
+		t.Error("an input tick drew the pulse fixture")
+	}
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 1})
+	l.drawPulses()
+	f := d.frames[len(d.frames)-1]
+	if _, ok := f.Fixtures["lamp"]; ok {
+		t.Error("drawing pulses redrew the ambient fixture")
+	}
+	if f.Fixtures["shelf"][0].Brightness != 1 {
+		t.Errorf("shelf = %v, want a full flash", f.Fixtures["shelf"])
+	}
+}
+
+func TestPulseLoopRunsOnlyWithPulseBindings(t *testing.T) {
+	l, _ := newLights(t, healthYAML, Options{})
+	if l.stopPulses != nil {
+		t.Error("a pulse loop runs with no pulse bindings")
+	}
+	if err := l.Reload(load(t, pulseYAML)); err != nil {
+		t.Fatal(err)
+	}
+	if l.stopPulses == nil {
+		t.Error("no pulse loop after reloading with a pulse binding")
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if l.stopPulses != nil {
+		t.Error("the pulse loop outlived Close")
+	}
+}
+
+func TestDelayHoldsPulsesBack(t *testing.T) {
+	l, d, now := pulseLights(t, "delay: 40ms\n"+pulseYAML)
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 1})
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b != 0 {
+		t.Errorf("flashed %v at once despite a 40ms delay", b)
+	}
+	*now = now.Add(40 * time.Millisecond)
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; b != 1 {
+		t.Errorf("40ms later brightness = %v, want the flash", b)
+	}
+	// It fades from when it was shown, not from the event.
+	*now = now.Add(300 * time.Millisecond)
+	l.drawPulses()
+	if b := d.last(t, "lamp").Brightness; math.Abs(b-math.Exp(-300.0/400)) > 1e-6 {
+		t.Errorf("brightness = %v, want %v", b, math.Exp(-300.0/400))
+	}
+}
+
+func TestDelayIsChecked(t *testing.T) {
+	if err := loadErr("delay: 10s\n" + pulseYAML); err == nil || !strings.Contains(err.Error(), "delay") {
 		t.Errorf("err = %v", err)
 	}
 }

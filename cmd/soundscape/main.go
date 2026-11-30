@@ -20,6 +20,7 @@ import (
 	"github.com/simonwistow/soundscape/internal/audio"
 	"github.com/simonwistow/soundscape/internal/clock"
 	"github.com/simonwistow/soundscape/internal/fastly"
+	_ "github.com/simonwistow/soundscape/internal/hue" // the hue and hue-entertainment lights drivers
 	"github.com/simonwistow/soundscape/internal/lights"
 	"github.com/simonwistow/soundscape/internal/mapping"
 	"github.com/simonwistow/soundscape/internal/midi"
@@ -49,6 +50,12 @@ func main() {
 			return
 		case "midi-ports":
 			runMIDIPorts()
+			return
+		case "hue-pair":
+			runHuePair(os.Args[2:])
+			return
+		case "lights-list":
+			runLightsList()
 			return
 		case "themes":
 			runThemes()

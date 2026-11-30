@@ -406,6 +406,17 @@ SuperCollider, from the OSC messages, much as the built-in player does.
     /Applications/SuperCollider.app/Contents/MacOS/sclang examples/osc/supercollider.scd themes/forest/samples
     go run ./cmd/soundscape --theme forest --output osc:localhost:57120
 
+## Lights
+
+Philips Hue lamps can follow the soundscape too, drifting from green to red as errors creep in or
+flashing with every bird:
+
+    go run ./cmd/soundscape hue-pair --bridge 192.168.1.20   # once; press the bridge's button
+    go run ./cmd/soundscape lights-list
+    go run ./cmd/soundscape --output speakers --output lights:lights/study.yaml
+
+See [LIGHTS.md](LIGHTS.md) for lights files, pulses and the drivers.
+
 ## More options
 
 Pin the random seed for a reproducible run:
@@ -481,7 +492,8 @@ real recordings are ready:
     internal/sampler     WAV sample-player output backend
     internal/midi        MIDI output backends: live (RtMidi) and Standard MIDI File
     internal/osc         OSC output over UDP
-    internal/lights      lights output: fixtures, palettes, easing, and drivers (console so far)
+    internal/lights      lights output: fixtures, palettes, easing, pulses, the console driver
+    internal/hue         Philips Hue: pairing, and the hue (REST) and hue-entertainment (streaming) drivers
     cmd/soundscape       CLI
     cmd/gensamples       placeholder sample asset generator
     internal/cmd/changelog  CHANGELOG.md linting and release tooling (see RELEASING.md)
