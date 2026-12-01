@@ -93,8 +93,8 @@ func TestOfflineOnlyForLightsPreviews(t *testing.T) {
 		"lights:l.yaml,preview=true": true,
 	} {
 		s, _ := output.ParseSpec(v)
-		if got := offline([]output.Spec{s}); got != want {
-			t.Errorf("offline(%s) = %v, want %v", v, got, want)
+		if got := output.Offline([]output.Spec{s}); got != want {
+			t.Errorf("output.Offline(%s) = %v, want %v", v, got, want)
 		}
 	}
 }

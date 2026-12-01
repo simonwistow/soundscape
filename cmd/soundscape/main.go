@@ -5,12 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
-	"math"
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,22 +19,13 @@ import (
 	"github.com/simonwistow/soundscape/internal/audio"
 	"github.com/simonwistow/soundscape/internal/cli"
 	"github.com/simonwistow/soundscape/internal/clock"
-	"github.com/simonwistow/soundscape/internal/fastly"
-	_ "github.com/simonwistow/soundscape/internal/hue" // the hue and hue-entertainment lights drivers, and soundscape hue
-	"github.com/simonwistow/soundscape/internal/lights"
 	"github.com/simonwistow/soundscape/internal/mapping"
-	"github.com/simonwistow/soundscape/internal/midi"
-	"github.com/simonwistow/soundscape/internal/osc"
 	"github.com/simonwistow/soundscape/internal/output"
-	"github.com/simonwistow/soundscape/internal/prometheus"
-	"github.com/simonwistow/soundscape/internal/record"
 	"github.com/simonwistow/soundscape/internal/render"
 	"github.com/simonwistow/soundscape/internal/sampler"
 	"github.com/simonwistow/soundscape/internal/source"
 	"github.com/simonwistow/soundscape/internal/synth"
-	"github.com/simonwistow/soundscape/internal/telemetry"
 	"github.com/simonwistow/soundscape/internal/theme"
-	"github.com/simonwistow/soundscape/internal/wikipedia"
 )
 
 const sampleRate = 44100
@@ -89,7 +79,7 @@ func main() {
 	}
 	log.Printf("source: %s, mapping: %s", srcSpec, mappingFile)
 
-	src, err := buildSource(srcSpec, m, *token, *verbose)
+	src, err := source.Open(srcSpec, source.Env{Queries: m.Queries(), Token: *token, Verbose: *verbose})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -112,7 +102,7 @@ func main() {
 	stepper, steppable := src.(source.Stepper)
 	ender, _ := src.(source.Ender)
 	ends := *duration > 0 || (ender != nil && ender.Ends())
-	fast := ends && steppable && offline(specs)
+	fast := ends && steppable && output.Offline(specs)
 	var clk clock.Clock = clock.Real{}
 	var virtual *clock.Virtual
 	if fast {
@@ -168,7 +158,7 @@ func main() {
 		r := &reloader{
 			themeFile: themeFile, mappingFile: mappingFile, sourceKind: srcSpec.Kind,
 			engine: engine, conditioner: conditioner, player: outs.player,
-			lights: outs.lights, theme: th, mapping: m,
+			rebind: outs.rebind, theme: th, mapping: m,
 		}
 		if !themeFile.BuiltIn {
 			go watchFile(themeFile.Path, r.reloadTheme)
@@ -176,9 +166,10 @@ func main() {
 		if !mappingFile.BuiltIn {
 			go watchFile(mappingFile.Path, r.reloadMapping)
 		}
-		for _, lo := range outs.lights {
-			lr := &lightsReloader{out: lo, mu: &r.mu, theme: &r.theme, mapping: &r.mapping}
-			go watchFile(lo.path, lr.reload)
+		for _, w := range outs.watch {
+			for _, path := range w.Files() {
+				go watchFile(path, func() error { return w.Reload(path) })
+			}
 		}
 	}
 
@@ -193,24 +184,6 @@ func main() {
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		log.Fatal(err)
 	}
-}
-
-// offline reports whether every output can take events as fast as they
-// come, rather than as they'd happen.
-func offline(specs []output.Spec) bool {
-	for _, spec := range specs {
-		switch spec.Kind {
-		case "file", "midi-file", "console", "telemetry":
-		case "lights":
-			// Real lights keep pace with the world; a preview needn't.
-			if preview, _ := previewLights(spec); !preview {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // renderFast renders duration of soundscape (0: until the source ends) as
@@ -294,18 +267,8 @@ func pickSource(sourceFlag, mappingsFlag string) (source.Spec, assets.File, erro
 		return source.Spec{}, assets.File{}, err
 	}
 	if mappingsFlag == "" {
-		mappingsFlag = spec.Kind
-		if spec.Kind == "file" {
-			// Counted formats have metrics of soundscape's own naming,
-			// and a mapping to match.
-			format := spec.Options["format"]
-			if format == "" {
-				format = telemetry.FormatOf(spec.Target)
-			}
-			if format != "apache" && format != "pcap" {
-				return source.Spec{}, assets.File{}, fmt.Errorf("--source %s: say whose metrics the file holds with --mappings, e.g. --mappings fastly", sourceFlag)
-			}
-			mappingsFlag = format
+		if mappingsFlag, err = source.MappingFor(spec); err != nil {
+			return source.Spec{}, assets.File{}, err
 		}
 	}
 	f, err := assets.Mapping(mappingsFlag)
@@ -320,8 +283,8 @@ func loadMapping(f assets.File, sourceKind string) (mapping.Mapping, error) {
 		return mapping.Mapping{}, fmt.Errorf("mapping: %w", err)
 	}
 	issues := mapping.Validate(m)
-	if sourceKind != "" {
-		issues = append(issues, mapping.CheckSource(m, sourceKind)...)
+	if k, ok := source.Lookup(sourceKind); ok {
+		issues = append(issues, mapping.CheckSource(m, k)...)
 	}
 	if len(issues) > 0 {
 		msgs := make([]string, len(issues))
@@ -341,93 +304,6 @@ func warnUnbound(m mapping.Mapping, th theme.Theme) {
 		log.Printf("warning: theme %q uses inputs the mapping doesn't provide (they'll read as 0): %s",
 			th.Name, strings.Join(missing, ", "))
 	}
-}
-
-// buildSource starts the source spec names, with the mapping for the
-// Prometheus queries.
-func buildSource(spec source.Spec, m mapping.Mapping, token string, verbose bool) (source.Source, error) {
-	var err error
-	switch spec.Kind {
-	case "simulate":
-		return &source.Simulation{}, nil
-
-	case "fastly":
-		service := spec.Options["service"]
-		if service == "" {
-			service = os.Getenv("FASTLY_SERVICE_ID")
-		}
-		if service == "" || token == "" {
-			return nil, fmt.Errorf("the fastly source needs a service (fastly:service=SID or FASTLY_SERVICE_ID) and a token (--token or FASTLY_API_TOKEN)")
-		}
-		return fastly.Source{Client: fastly.NewClient(token, service), Verbose: verbose}, nil
-
-	case "prometheus":
-		url := spec.Target
-		if url == "" {
-			url = envOr("PROMETHEUS_URL", "http://localhost:9090")
-		}
-		interval := time.Second
-		if v, ok := spec.Options["interval"]; ok {
-			interval, err = time.ParseDuration(v)
-			if err != nil || interval <= 0 {
-				return nil, fmt.Errorf("prometheus interval %q isn't a duration such as 5s", v)
-			}
-		}
-		return prometheus.Source{
-			Client:   prometheus.NewClient(url),
-			Queries:  m.Queries(),
-			Interval: interval,
-			Verbose:  verbose,
-		}, nil
-
-	case "wikipedia":
-		var wikis []string
-		for _, w := range strings.Split(spec.Options["wikis"], "+") {
-			if w = strings.TrimSpace(w); w != "" {
-				wikis = append(wikis, w)
-			}
-		}
-		return wikipedia.Source{Wikis: wikis, Verbose: verbose}, nil
-
-	case "file":
-		loop := false
-		if v, ok := spec.Options["loop"]; ok {
-			loop, err = strconv.ParseBool(v)
-			if err != nil {
-				return nil, fmt.Errorf("file loop=%q: want true or false", v)
-			}
-		}
-		speed := 1.0
-		if v, ok := spec.Options["speed"]; ok {
-			speed, err = strconv.ParseFloat(strings.TrimSuffix(v, "x"), 64)
-			if err != nil || speed <= 0 || math.IsInf(speed, 0) {
-				return nil, fmt.Errorf("file speed=%q: want a number above 0, e.g. 60 (an hour a minute) or 0.5", v)
-			}
-		}
-		recording, err := telemetry.ReadWith(spec.Target, telemetry.Options{
-			Format:    spec.Options["format"],
-			LogFormat: spec.Options["logformat"],
-		})
-		if err != nil {
-			return nil, err
-		}
-		log.Printf("file: %s: %s", spec.Target, recording.Describe())
-		if speed != 1 {
-			length := time.Duration(recording.End()-recording.Start()+1) * time.Second
-			log.Printf("file: at %gx, playing in %v", speed, (time.Duration(float64(length) / speed)).Round(time.Second))
-		}
-		return &telemetry.Source{Recording: recording, Loop: loop, Speed: speed, Verbose: verbose}, nil
-
-	default:
-		return nil, fmt.Errorf("source %q is not implemented yet", spec.Kind)
-	}
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // removedFlags maps the flags --source and --output replaced to their new
@@ -471,7 +347,8 @@ func (l *stringList) String() string     { return strings.Join(*l, " ") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 type outputOptions struct {
-	// mapping is the theme's, for lights to bind to its inputs.
+	// mapping is the theme's, for outputs such as lights to bind to its
+	// inputs.
 	mapping   mapping.Mapping
 	soundFont string
 	// clock times the outputs' notes: the wall clock, or a render's.
@@ -489,9 +366,12 @@ type outputs struct {
 	player *sampler.Player
 	// mixer mixes the speakers and audio files, if there are any.
 	mixer *audio.Mixer
-	// lights are the lights outputs, for hot reloads to update.
-	lights []lightsOutput
-	// tick records a tick's raw metrics, for --output telemetry.
+	// rebind tells the outputs that bind to the theme's names about a
+	// reload that changes them.
+	rebind []output.Rebinder
+	// watch are the outputs with files of their own to hot-reload.
+	watch []output.Watcher
+	// tick hands a tick's raw metrics to the outputs that record them.
 	tick func(timestamp int64, metrics map[string]float64)
 	// close finishes everything; it's safe to call more than once.
 	close func()
@@ -505,12 +385,12 @@ type outputs struct {
 // it falls back to printing them, so a theme can still be exercised with
 // no audio at all.
 func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outputs, error) {
-	var outs []output.Output
+	out := &outputs{}
+	var events []output.Output
+	var ticks []output.TickObserver
 	var closers []func()
-	var player *sampler.Player
-	var mixer *audio.Mixer
-	var lightOuts []lightsOutput
 	soundFont := opts.soundFont
+	env := output.Env{Clock: opts.clock, SampleRate: sampleRate, Names: names(th, opts.mapping)}
 
 	// Close whatever was already started if a later output fails.
 	fail := func(err error) (*outputs, error) {
@@ -520,102 +400,50 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 		return nil, err
 	}
 
-	// Telemetry files are written from the source's goroutine and closed
-	// from a signal handler's, so they share a lock.
-	var telemetryMu sync.Mutex
-	var recorders []*telemetry.Writer
-	recordingTelemetry := false
+	kinds := make([]output.Kind, len(specs))
+	for i, spec := range specs {
+		k, ok := output.Lookup(spec.Kind)
+		if !ok {
+			return nil, fmt.Errorf("--output %s: unknown output", spec)
+		}
+		if k.Check != nil {
+			if err := k.Check(spec, env); err != nil {
+				return nil, err
+			}
+		}
+		kinds[i] = k
+	}
 
 	var audioSpecs []output.Spec
-	for _, spec := range specs {
-		switch spec.Kind {
-		case "speakers":
+	for i, spec := range specs {
+		k := kinds[i]
+		if k.Sink != nil {
 			audioSpecs = append(audioSpecs, spec)
-
-		case "file":
-			if err := record.Check(spec.Target, sampleRate, spec.Options); err != nil {
-				return fail(err)
-			}
-			audioSpecs = append(audioSpecs, spec)
-
-		case "console":
-			outs = append(outs, output.NewConsole())
-
-		case "lights":
-			lo, err := openLights(spec, th, opts.mapping)
-			if err != nil {
-				return fail(err)
-			}
-			lightOuts = append(lightOuts, lo)
-			outs = append(outs, lo.lights)
+			continue
+		}
+		o, err := k.Open(spec, env)
+		if err != nil {
+			return fail(err)
+		}
+		if c, ok := o.(io.Closer); ok {
+			kind := spec.Kind
 			closers = append(closers, func() {
-				if err := lo.lights.Close(); err != nil {
-					log.Printf("lights: %v", err)
+				if err := c.Close(); err != nil {
+					log.Printf("%s: %v", kind, err)
 				}
 			})
-
-		case "telemetry":
-			recordingTelemetry = true
-			w, err := telemetry.CreateWriter(spec.Target, spec.Options["format"])
-			if err != nil {
-				return fail(err)
-			}
-			log.Printf("recording telemetry to %s", spec.Target)
-			recorders = append(recorders, w)
-			path := spec.Target
-			closers = append(closers, func() {
-				telemetryMu.Lock()
-				defer telemetryMu.Unlock()
-				if err := w.Close(); err != nil {
-					log.Printf("telemetry: %v", err)
-					return
-				}
-				log.Printf("telemetry: wrote %s", path)
-			})
-
-		case "midi-file":
-			path := spec.Target
-			m := midi.NewVirtualOutput(path, opts.clock)
-			outs = append(outs, m)
-			closers = append(closers, func() {
-				if err := m.Close(); err != nil {
-					log.Printf("midi: failed to write %s: %v", path, err)
-					return
-				}
-				log.Printf("midi: wrote %s", path)
-			})
-
-		case "midi", "midi-virtual":
-			var live *midi.LiveOutput
-			var err error
-			if spec.Kind == "midi" {
-				live, err = midi.OpenPort(spec.Target)
-			} else {
-				live, err = midi.OpenVirtual(spec.Target)
-			}
-			if err != nil {
-				return fail(err)
-			}
-			log.Printf("midi: sending to %s", live)
-			outs = append(outs, live)
-			closers = append(closers, func() {
-				if err := live.Close(); err != nil {
-					log.Printf("midi: closing %s: %v", live, err)
-				}
-			})
-
-		case "osc":
-			prefix := "/soundscape"
-			if p, ok := spec.Options["prefix"]; ok {
-				prefix = p
-			}
-			o, err := osc.Dial(spec.Target, prefix)
-			if err != nil {
-				return fail(err)
-			}
-			log.Printf("osc: sending to %s", o)
-			outs = append(outs, o)
-			closers = append(closers, func() { _ = o.Close() })
+		}
+		if !k.NoEvents {
+			events = append(events, o)
+		}
+		if t, ok := o.(output.TickObserver); ok {
+			ticks = append(ticks, t)
+		}
+		if r, ok := o.(output.Rebinder); ok {
+			out.rebind = append(out.rebind, r)
+		}
+		if w, ok := o.(output.Watcher); ok {
+			out.watch = append(out.watch, w)
 		}
 	}
 
@@ -629,13 +457,13 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 	groups := sampleGroups(th)
 	if len(groups) == 0 && soundFont == "" {
 		for _, spec := range audioSpecs {
-			if spec.Kind == "file" {
-				return fail(fmt.Errorf("--output file:%s: nothing to record: the theme has no sample sounds, and note sounds need --soundfont", spec.Target))
+			if k, _ := output.Lookup(spec.Kind); k.WritesFile {
+				return fail(fmt.Errorf("--output %s: nothing to record: the theme has no sample sounds, and note sounds need --soundfont", spec))
 			}
 		}
 	}
 	if len(audioSpecs) > 0 && (len(groups) > 0 || soundFont != "") {
-		mixer = audio.NewMixer(sampleRate)
+		mixer := audio.NewMixer(sampleRate)
 
 		if len(groups) > 0 {
 			p := sampler.NewPlayer(sampleRate, opts.seed)
@@ -644,8 +472,8 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 					return fail(fmt.Errorf("loading sample group %s: %w", dir, err))
 				}
 			}
-			player = p
-			outs = append(outs, p)
+			out.player = p
+			events = append(events, p)
 			mixer.AddSource(p)
 		}
 
@@ -654,29 +482,15 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 			if err != nil {
 				return fail(fmt.Errorf("starting SoundFont output: %w", err))
 			}
-			outs = append(outs, sf)
+			events = append(events, sf)
 			mixer.AddSource(sf)
 		}
 
 		// Sinks open last, so nothing above has to close them on failure.
 		// Without speakers, the mixer keeps time by the clock.
-		var files []string
 		for _, spec := range audioSpecs {
-			var sink audio.Sink
-			var err error
-			switch spec.Kind {
-			case "speakers":
-				sink, err = audio.NewSpeakers(sampleRate)
-				if err != nil {
-					err = fmt.Errorf("opening the audio device: %w", err)
-				}
-			case "file":
-				sink, err = record.Create(spec.Target, sampleRate, spec.Options)
-				files = append(files, spec.Target)
-				if err == nil {
-					log.Printf("recording to %s", spec.Target)
-				}
-			}
+			k, _ := output.Lookup(spec.Kind)
+			sink, err := k.Sink(spec, env)
 			if err != nil {
 				_ = mixer.Close()
 				return fail(err)
@@ -691,50 +505,36 @@ func buildOutput(th theme.Theme, specs []output.Spec, opts outputOptions) (*outp
 			if err := mixer.Close(); err != nil {
 				log.Printf("audio: %v", err)
 			}
-			for _, f := range files {
-				log.Printf("wrote %s", f)
-			}
 		})
+		out.mixer = mixer
 	}
 
-	var events output.Output
 	switch {
-	case len(outs) == 0 && recordingTelemetry:
-		events = output.Discard{} // just recording telemetry
-	case len(outs) == 0:
-		events = output.NewConsole()
-	case len(outs) == 1:
-		events = outs[0]
+	case len(events) == 0 && len(ticks) > 0:
+		out.events = output.Discard{} // just recording telemetry
+	case len(events) == 0:
+		out.events = output.NewConsole()
+	case len(events) == 1:
+		out.events = events[0]
 	default:
-		events = output.NewMulti(outs...)
+		out.events = output.NewMulti(events...)
 	}
 
-	// A recorder that fails stops, with a message, and the rest carry on.
-	failed := make(map[*telemetry.Writer]bool)
-	tick := func(ts int64, raw map[string]float64) {
-		telemetryMu.Lock()
-		defer telemetryMu.Unlock()
-		for _, w := range recorders {
-			if failed[w] {
-				continue
-			}
-			if err := w.Write(ts, raw); err != nil {
-				log.Printf("telemetry: %v (stopped recording it)", err)
-				failed[w] = true
-			}
+	out.tick = func(ts int64, raw map[string]float64) {
+		for _, t := range ticks {
+			t.OnTick(ts, raw)
 		}
 	}
 
 	var once sync.Once
-	closeAll := func() {
+	out.close = func() {
 		once.Do(func() {
 			for _, c := range closers {
 				c()
 			}
 		})
 	}
-
-	return &outputs{events: events, player: player, mixer: mixer, lights: lightOuts, tick: tick, close: closeAll}, nil
+	return out, nil
 }
 
 // watchFile polls path once a second and calls apply when it changes.
@@ -769,7 +569,7 @@ type reloader struct {
 	engine      *theme.Engine
 	conditioner *mapping.Conditioner
 	player      *sampler.Player
-	lights      []lightsOutput
+	rebind      []output.Rebinder
 
 	mu      sync.Mutex
 	theme   theme.Theme
@@ -797,7 +597,7 @@ func (r *reloader) reloadTheme() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	warnUnbound(r.mapping, newTheme)
-	r.warnLights(newTheme, r.mapping)
+	r.rebindOutputs(newTheme, r.mapping)
 	r.engine.Reload(newTheme)
 	r.theme = newTheme
 	log.Printf("hot reload: %s: reloaded (%d sounds)", r.themeFile, len(newTheme.Sounds))
@@ -812,30 +612,25 @@ func (r *reloader) reloadMapping() error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// The running Prometheus source was built with the old queries, so
-	// only conditioning can change live.
-	if r.sourceKind == "prometheus" && !sameQueries(m, r.mapping) {
-		return fmt.Errorf("Prometheus queries changed; restart to apply them (keeping previous mapping)")
+	// A source that runs queries was opened with the old ones, so only
+	// conditioning can change live.
+	if k, _ := source.Lookup(r.sourceKind); k.Reads == source.Queries && !sameQueries(m, r.mapping) {
+		return fmt.Errorf("the %s source's queries changed; restart to apply them (keeping previous mapping)", r.sourceKind)
 	}
 	warnUnbound(m, r.theme)
-	r.warnLights(r.theme, m)
+	r.rebindOutputs(r.theme, m)
 	r.conditioner.Reload(m)
 	r.mapping = m
 	log.Printf("hot reload: %s: reloaded (%d inputs)", r.mappingFile, len(m.Inputs))
 	return nil
 }
 
-// warnLights warns about lights bindings a new theme or mapping leaves
-// without a channel, and tells the lights which input each sound follows.
-func (r *reloader) warnLights(th theme.Theme, m mapping.Mapping) {
-	ch := lightChannels(th, m)
-	for _, lo := range r.lights {
-		if cfg, err := lights.Load(assets.Disk{}, lo.path); err == nil {
-			for _, issue := range cfg.Check(ch) {
-				log.Printf("warning: %s: %v (it'll read as 0)", lo.path, issue)
-			}
-		}
-		lo.lights.SetSounds(ch.Sounds)
+// rebindOutputs tells the outputs that bind to the theme's inputs and
+// sounds, such as lights, about a new theme or mapping.
+func (r *reloader) rebindOutputs(th theme.Theme, m mapping.Mapping) {
+	n := names(th, m)
+	for _, o := range r.rebind {
+		o.Rebind(n)
 	}
 }
 

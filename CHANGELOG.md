@@ -18,6 +18,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Commands that belong to one part of soundscape are grouped under its name: `soundscape midi-ports` is now `soundscape midi ports`, and `soundscape soundfont-presets` is `soundscape soundfont presets`. The old names are gone.
 - An unknown command, such as a typo, is an error, rather than being ignored while soundscape plays.
+- `soundscape help` lists the `--source` and `--output` kinds alphabetically, now that each part of soundscape brings its own.
 
 ### Security
 

@@ -509,22 +509,29 @@ real recordings are ready:
 A `source.Source` just emits a timestamped `map[string]float64` each tick; a
 `mapping.Conditioner` turns that into theme inputs; and the theme engine only depends on
 `internal/event` and `internal/output`'s `Output` interface, never on a concrete source or
-backend. To add a source, implement `Run(ctx, emit)` and add a case to `cmd/soundscape`'s
-`buildSource`.
+backend. To add a source, implement `Run(ctx, emit)` and register the kind with
+`source.Register` in an `init()`: its name, target and options for `--source` and its help, how to
+open it, whether a mapping gives it metrics or queries, and, if it isn't the one named after it,
+which mapping it uses by default.
 
-`cmd/soundscape` starts a backend for each `--output` (parsed by `output.ParseSpecs`). The
-speakers and files get one `audio.Mixer`: the sample player, whenever the theme references any
-`sample_group`, and the SoundFont synth, if `--soundfont` is given, render into it. Every
-backend that takes events runs at once via `output.Multi`. With none, it falls back to the
-text-only Console backend. An output that also wants the inputs themselves, not just events
-(lights, which drift with a whole input), implements `output.InputObserver`, and the engine hands
-it the conditioned inputs, weather included, every tick.
+`cmd/soundscape` starts a backend for each `--output` (parsed by `output.ParseSpecs`). Each kind
+of output is registered with `output.Register` by the package that implements it, with an `Open`
+for one that takes events or a `Sink` for one that takes the audio mix, and says whether it can
+keep up with a fast render. The speakers and files get one `audio.Mixer`: the sample player,
+whenever the theme references any `sample_group`, and the SoundFont synth, if `--soundfont` is
+given, render into it. Every backend that takes events runs at once via `output.Multi`. With none,
+it falls back to the text-only Console backend. An output that also wants the inputs themselves,
+not just events (lights, which drift with a whole input), implements `output.InputObserver`, and
+the engine hands it the conditioned inputs, weather included, every tick. An output that binds to
+the theme's names (`output.Rebinder`) hears about theme and mapping reloads; one with files of its
+own (`output.Watcher`) has them watched; one that records the raw metrics is an
+`output.TickObserver`.
 
 Subcommands register themselves with `cli.Register` in an `init()`, in the package they belong
 to, as lights drivers do with `lights.Register`: `internal/hue` brings `soundscape hue pair` and
 `hue list`, `internal/midi` `midi ports`, `internal/synth` `soundfont presets`. A command with a
-`Group` is typed as `soundscape GROUP NAME`. `cmd/soundscape` only has to import the package, and
-`soundscape help` lists it.
+`Group` is typed as `soundscape GROUP NAME`. `cmd/soundscape` only has to import the package
+(`cmd/soundscape/plugins.go` lists them), and `soundscape help` lists it.
 
 ## Next steps
 

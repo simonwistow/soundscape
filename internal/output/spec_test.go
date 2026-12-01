@@ -1,35 +1,43 @@
-package output
+package output_test
 
 import (
 	"reflect"
 	"strings"
 	"testing"
+
+	_ "github.com/simonwistow/soundscape/internal/audio"
+	_ "github.com/simonwistow/soundscape/internal/lights"
+	_ "github.com/simonwistow/soundscape/internal/midi"
+	_ "github.com/simonwistow/soundscape/internal/osc"
+	"github.com/simonwistow/soundscape/internal/output"
+	_ "github.com/simonwistow/soundscape/internal/record"
+	_ "github.com/simonwistow/soundscape/internal/telemetry"
 )
 
 func TestParseSpec(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
-		want Spec
+		want output.Spec
 	}{
-		{"speakers", Spec{Kind: "speakers"}},
-		{"console", Spec{Kind: "console"}},
-		{"midi-file:session.mid", Spec{Kind: "midi-file", Target: "session.mid"}},
-		{"file:storm.mp3", Spec{Kind: "file", Target: "storm.mp3"}},
-		{"file:storm.mp3,bitrate=192", Spec{Kind: "file", Target: "storm.mp3", Options: map[string]string{"bitrate": "192"}}},
-		{"midi:IAC Driver Bus 1", Spec{Kind: "midi", Target: "IAC Driver Bus 1"}},
+		{"speakers", output.Spec{Kind: "speakers"}},
+		{"console", output.Spec{Kind: "console"}},
+		{"midi-file:session.mid", output.Spec{Kind: "midi-file", Target: "session.mid"}},
+		{"file:storm.mp3", output.Spec{Kind: "file", Target: "storm.mp3"}},
+		{"file:storm.mp3,bitrate=192", output.Spec{Kind: "file", Target: "storm.mp3", Options: map[string]string{"bitrate": "192"}}},
+		{"midi:IAC Driver Bus 1", output.Spec{Kind: "midi", Target: "IAC Driver Bus 1"}},
 		// ALSA port names have colons of their own.
-		{"midi:Midi Through:Midi Through Port-0 14:0", Spec{Kind: "midi", Target: "Midi Through:Midi Through Port-0 14:0"}},
-		{"midi-virtual:soundscape", Spec{Kind: "midi-virtual", Target: "soundscape"}},
-		{"osc:localhost:57120", Spec{Kind: "osc", Target: "localhost:57120"}},
-		{"osc:localhost:57120,prefix=/forest", Spec{Kind: "osc", Target: "localhost:57120", Options: map[string]string{"prefix": "/forest"}}},
+		{"midi:Midi Through:Midi Through Port-0 14:0", output.Spec{Kind: "midi", Target: "Midi Through:Midi Through Port-0 14:0"}},
+		{"midi-virtual:soundscape", output.Spec{Kind: "midi-virtual", Target: "soundscape"}},
+		{"osc:localhost:57120", output.Spec{Kind: "osc", Target: "localhost:57120"}},
+		{"osc:localhost:57120,prefix=/forest", output.Spec{Kind: "osc", Target: "localhost:57120", Options: map[string]string{"prefix": "/forest"}}},
 	} {
-		got, err := ParseSpec(tc.in)
+		got, err := output.ParseSpec(tc.in)
 		if err != nil {
-			t.Errorf("ParseSpec(%q): %v", tc.in, err)
+			t.Errorf("output.ParseSpec(%q): %v", tc.in, err)
 			continue
 		}
 		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("ParseSpec(%q) = %+v, want %+v", tc.in, got, tc.want)
+			t.Errorf("output.ParseSpec(%q) = %+v, want %+v", tc.in, got, tc.want)
 		}
 	}
 }
@@ -46,25 +54,25 @@ func TestParseSpecErrors(t *testing.T) {
 		{"osc:localhost:57120,prefix", `option "prefix" isn't key=value`},
 		{"osc:localhost:57120,prefix=/a,prefix=/b", `option "prefix" given twice`},
 	} {
-		_, err := ParseSpec(tc.in)
+		_, err := output.ParseSpec(tc.in)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("ParseSpec(%q) error = %v, want it to mention %q", tc.in, err, tc.want)
+			t.Errorf("output.ParseSpec(%q) error = %v, want it to mention %q", tc.in, err, tc.want)
 		}
 	}
 }
 
 func TestParseSpecsDefaultsToSpeakers(t *testing.T) {
-	specs, err := ParseSpecs(nil)
+	specs, err := output.ParseSpecs(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Spec{{Kind: "speakers"}}; !reflect.DeepEqual(specs, want) {
-		t.Errorf("ParseSpecs(nil) = %+v, want %+v", specs, want)
+	if want := []output.Spec{{Kind: "speakers"}}; !reflect.DeepEqual(specs, want) {
+		t.Errorf("output.ParseSpecs(nil) = %+v, want %+v", specs, want)
 	}
 }
 
 func TestParseSpecsAllowsSeveralOfAKind(t *testing.T) {
-	specs, err := ParseSpecs([]string{"osc:localhost:57120", "osc:otherhost:9000", "speakers"})
+	specs, err := output.ParseSpecs([]string{"osc:localhost:57120", "osc:otherhost:9000", "speakers"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,31 +82,31 @@ func TestParseSpecsAllowsSeveralOfAKind(t *testing.T) {
 }
 
 func TestParseSpecsRejectsTwoOutputsToOneFile(t *testing.T) {
-	if _, err := ParseSpecs([]string{"file:a.wav", "file:a.wav,bitrate=1"}); err == nil {
+	if _, err := output.ParseSpecs([]string{"file:a.wav", "file:a.wav,bitrate=1"}); err == nil {
 		t.Error("two file outputs to a.wav: no error")
 	}
-	if _, err := ParseSpecs([]string{"file:a.mid", "midi-file:a.mid"}); err == nil {
+	if _, err := output.ParseSpecs([]string{"file:a.mid", "midi-file:a.mid"}); err == nil {
 		t.Error("file and midi-file to a.mid: no error")
 	}
-	if _, err := ParseSpecs([]string{"file:a.wav", "file:a.mp3"}); err != nil {
+	if _, err := output.ParseSpecs([]string{"file:a.wav", "file:a.mp3"}); err != nil {
 		t.Errorf("a.wav and a.mp3: %v", err)
 	}
 }
 
 func TestParseSpecsRejectsSpeakersTwice(t *testing.T) {
-	if _, err := ParseSpecs([]string{"speakers", "speakers"}); err == nil {
+	if _, err := output.ParseSpecs([]string{"speakers", "speakers"}); err == nil {
 		t.Error("speakers twice: no error")
 	}
 }
 
 func TestHelpListsEveryKind(t *testing.T) {
-	help := Help()
-	for _, k := range Kinds() {
+	help := output.Help()
+	for _, k := range output.Kinds() {
 		if !strings.Contains(help, "\n  "+k) {
-			t.Errorf("Help() doesn't describe %s", k)
+			t.Errorf("output.Help() doesn't describe %s", k)
 		}
 	}
 	if !strings.Contains(help, "osc:HOST:PORT[,prefix=...]") {
-		t.Errorf("Help() doesn't show osc's form:\n%s", help)
+		t.Errorf("output.Help() doesn't show osc's form:\n%s", help)
 	}
 }

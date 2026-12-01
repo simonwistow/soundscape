@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/simonwistow/soundscape/internal/assets"
+	"github.com/simonwistow/soundscape/internal/source"
+	"github.com/simonwistow/soundscape/internal/spec"
 )
 
 func TestValidate(t *testing.T) {
@@ -29,19 +31,23 @@ func TestValidate(t *testing.T) {
 func TestCheckSource(t *testing.T) {
 	metrics := Mapping{Inputs: map[string]Input{"a": {Metric: "requests"}}}
 	queries := Mapping{Inputs: map[string]Input{"a": {Query: "up"}}}
+	kind := func(name string, reads source.Reads) source.Kind {
+		return source.Kind{Kind: spec.Kind{Name: name}, Reads: reads}
+	}
+	fastly, prometheus, file := kind("fastly", source.Metrics), kind("prometheus", source.Queries), kind("file", source.MetricsOrQueries)
 	for _, tc := range []struct {
 		name string
 		m    Mapping
-		kind string
+		kind source.Kind
 		want string
 	}{
-		{"fastly metrics", metrics, "fastly", ""},
-		{"fastly queries", queries, "fastly", "only for the prometheus source"},
-		{"prometheus queries", queries, "prometheus", ""},
-		{"prometheus metrics", metrics, "prometheus", "needs a query"},
-		{"file metrics", metrics, "file", ""},
+		{"fastly metrics", metrics, fastly, ""},
+		{"fastly queries", queries, fastly, "the fastly source needs a metric, not a query"},
+		{"prometheus queries", queries, prometheus, ""},
+		{"prometheus metrics", metrics, prometheus, "the prometheus source needs a query"},
+		{"file metrics", metrics, file, ""},
 		// A recording of a Prometheus run, under its inputs' names.
-		{"file queries", queries, "file", ""},
+		{"file queries", queries, file, ""},
 	} {
 		expect(t, tc.name, CheckSource(tc.m, tc.kind), tc.want)
 	}

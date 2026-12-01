@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/simonwistow/soundscape/internal/output"
 )
 
 // Config is a lights file: the fixtures there are, the palettes to colour
@@ -143,11 +145,8 @@ func Load(fsys fs.FS, file string) (Config, error) {
 	return c, nil
 }
 
-// Channels is what a theme offers lights to bind to.
-type Channels struct {
-	Inputs []string          // the theme's inputs, and its weather
-	Sounds map[string]string // each sound's input, by sound name
-}
+// Channels is what a theme and mapping offer lights to bind to.
+type Channels = output.Names
 
 // Check reports bindings to channels the theme doesn't have.
 func (c Config) Check(ch Channels) []error {

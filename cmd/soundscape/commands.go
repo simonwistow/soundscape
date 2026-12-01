@@ -10,6 +10,7 @@ import (
 	"github.com/simonwistow/soundscape/internal/cli"
 	"github.com/simonwistow/soundscape/internal/lights"
 	"github.com/simonwistow/soundscape/internal/mapping"
+	"github.com/simonwistow/soundscape/internal/source"
 	"github.com/simonwistow/soundscape/internal/theme"
 )
 
@@ -122,8 +123,8 @@ func runValidate(args []string) error {
 		for _, issue := range mapping.Validate(m) {
 			issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 		}
-		if kind != "" {
-			for _, issue := range mapping.CheckSource(m, kind) {
+		if k, ok := source.Lookup(kind); ok {
+			for _, issue := range mapping.CheckSource(m, k) {
 				issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 			}
 		}
@@ -140,7 +141,7 @@ func runValidate(args []string) error {
 		} else {
 			// Without --source or --mappings, only the theme's own inputs
 			// are known.
-			for _, issue := range cfg.Check(lightChannels(th, checkedMapping)) {
+			for _, issue := range cfg.Check(names(th, checkedMapping)) {
 				issues = append(issues, fmt.Errorf("%s: %w", *lightsFlag, issue))
 			}
 		}

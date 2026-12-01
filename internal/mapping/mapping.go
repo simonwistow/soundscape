@@ -28,6 +28,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/simonwistow/soundscape/internal/source"
+
 	"github.com/simonwistow/soundscape/internal/metrics"
 )
 
@@ -96,18 +98,18 @@ func Validate(m Mapping) []error {
 }
 
 // CheckSource reports what keeps a mapping from working with a kind of
-// source: prometheus answers PromQL queries, the others have metrics, and a
-// recording may hold either (a Prometheus run's results are recorded under
-// their inputs' names).
-func CheckSource(m Mapping, kind string) []error {
+// source: whether its inputs are the metrics or the queries the source
+// Reads (a recording may hold either: a Prometheus run's results are
+// recorded under their inputs' names).
+func CheckSource(m Mapping, k source.Kind) []error {
 	var errs []error
 	for _, name := range m.InputNames() {
 		in := m.Inputs[name]
 		switch {
-		case kind == "prometheus" && in.Query == "":
-			errs = append(errs, fmt.Errorf("%s: the prometheus source needs a query, not a metric", name))
-		case kind != "prometheus" && kind != "file" && in.Query != "":
-			errs = append(errs, fmt.Errorf("%s: a query is only for the prometheus source; %s needs a metric", name, kind))
+		case k.Reads == source.Queries && in.Query == "":
+			errs = append(errs, fmt.Errorf("%s: the %s source needs a query, not a metric", name, k.Name))
+		case k.Reads == source.Metrics && in.Query != "":
+			errs = append(errs, fmt.Errorf("%s: the %s source needs a metric, not a query", name, k.Name))
 		}
 	}
 	return errs
