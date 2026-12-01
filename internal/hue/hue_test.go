@@ -236,7 +236,7 @@ func TestRESTErrors(t *testing.T) {
 
 	bad, _ := NewClient(Credentials{Bridge: b.host(), AppKey: "wrong"})
 	_, err = bad.Lights(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "hue-pair") {
+	if err == nil || !strings.Contains(err.Error(), "hue pair") {
 		t.Errorf("wrong key: %v", err)
 	}
 }

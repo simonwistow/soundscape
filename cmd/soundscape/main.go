@@ -18,9 +18,10 @@ import (
 
 	"github.com/simonwistow/soundscape/internal/assets"
 	"github.com/simonwistow/soundscape/internal/audio"
+	"github.com/simonwistow/soundscape/internal/cli"
 	"github.com/simonwistow/soundscape/internal/clock"
 	"github.com/simonwistow/soundscape/internal/fastly"
-	_ "github.com/simonwistow/soundscape/internal/hue" // the hue and hue-entertainment lights drivers
+	_ "github.com/simonwistow/soundscape/internal/hue" // the hue and hue-entertainment lights drivers, and soundscape hue
 	"github.com/simonwistow/soundscape/internal/lights"
 	"github.com/simonwistow/soundscape/internal/mapping"
 	"github.com/simonwistow/soundscape/internal/midi"
@@ -40,35 +41,6 @@ import (
 const sampleRate = 44100
 
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "validate":
-			runValidate(os.Args[2:])
-			return
-		case "soundfont-presets":
-			runSoundFontPresets(os.Args[2:])
-			return
-		case "midi-ports":
-			runMIDIPorts()
-			return
-		case "hue-pair":
-			runHuePair(os.Args[2:])
-			return
-		case "lights-list":
-			runLightsList()
-			return
-		case "themes":
-			runThemes()
-			return
-		case "export":
-			runExport(os.Args[2:])
-			return
-		case "version", "--version":
-			fmt.Println("soundscape", buildVersion())
-			return
-		}
-	}
-
 	var (
 		sourceFlag   = flag.String("source", "", "where the telemetry comes from (default fastly if FASTLY_SERVICE_ID is set, else simulate):"+source.Help())
 		mappingsFlag = flag.String("mappings", "", "mapping from the source's metrics to the theme's inputs: a name (mappings/NAME.yaml if there is one, else the built-in one) or a path (default: the one named after the source, e.g. wikipedia for --source wikipedia:wikis=enwiki)")
@@ -83,11 +55,24 @@ func main() {
 	)
 	var outputs stringList
 	flag.Var(&outputs, "output", "where the soundscape goes; repeat for several:"+output.Help())
+	flag.Usage = usage
+
+	// The run's flags are defined first, for soundscape help to list.
+	if cli.Is(os.Args[1:]) {
+		os.Exit(cli.Run(os.Args[1:], os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		os.Exit(cli.Run([]string{"version"}, os.Stderr))
+	}
 	if err := checkRemovedFlags(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "soundscape: no command %q (see soundscape help)\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	specs, err := output.ParseSpecs(outputs)
 	if err != nil {
@@ -443,133 +428,6 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// runValidate implements `soundscape validate [--source S] [--mappings M]
-// <theme>`: load the theme, by name or path, and report every problem theme.Validate
-// finds, plus, with --source or --mappings, the mapping's own problems,
-// whether it suits the source, and any theme inputs it leaves unbound. The
-// mapping is picked as for a run. Exits non-zero if anything is found.
-func runValidate(args []string) {
-	fs := flag.NewFlagSet("validate", flag.ExitOnError)
-	sourceFlag := fs.String("source", "", "also check the mapping for this source against the theme")
-	mappingsFlag := fs.String("mappings", "", "also check this mapping (a name or a path) against the theme")
-	lightsFlag := fs.String("lights", "", "also check this lights file against the theme")
-	if err := checkRemovedFlags(args); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
-	fs.Parse(args)
-
-	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: soundscape validate [--source source] [--mappings mapping] [--lights lights.yaml] <theme name or theme.yaml>")
-		os.Exit(2)
-	}
-	themeFile, err := assets.Theme(fs.Arg(0))
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	path := themeFile.String()
-
-	th, err := theme.Load(themeFile.FS, themeFile.Path)
-	if err != nil {
-		fmt.Printf("%s: failed to load: %v\n", path, err)
-		os.Exit(1)
-	}
-	issues := theme.Validate(th)
-	var checkedMapping mapping.Mapping
-
-	if *sourceFlag != "" || *mappingsFlag != "" {
-		var mappingFile assets.File
-		kind := ""
-		if *sourceFlag != "" {
-			spec, f, err := pickSource(*sourceFlag, *mappingsFlag)
-			if err != nil {
-				fmt.Println(err)
-				os.Exit(1)
-			}
-			mappingFile, kind = f, spec.Kind
-		} else if mappingFile, err = assets.Mapping(*mappingsFlag); err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
-		mappingPath := mappingFile.String()
-		m, err := mapping.Load(mappingFile.FS, mappingFile.Path)
-		if err != nil {
-			fmt.Printf("%s: failed to load: %v\n", mappingPath, err)
-			os.Exit(1)
-		}
-		for _, issue := range mapping.Validate(m) {
-			issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
-		}
-		if kind != "" {
-			for _, issue := range mapping.CheckSource(m, kind) {
-				issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
-			}
-		}
-		checkedMapping = m
-		for _, name := range mapping.Unbound(m, theme.Inputs(th)) {
-			issues = append(issues, fmt.Errorf("input %q is used by the theme but not provided by %s", name, mappingPath))
-		}
-	}
-
-	if *lightsFlag != "" {
-		cfg, err := lights.Load(assets.Disk{}, *lightsFlag)
-		if err != nil {
-			issues = append(issues, err)
-		} else {
-			// Without --source or --mappings, only the theme's own inputs
-			// are known.
-			for _, issue := range cfg.Check(lightChannels(th, checkedMapping)) {
-				issues = append(issues, fmt.Errorf("%s: %w", *lightsFlag, issue))
-			}
-		}
-	}
-
-	if len(issues) == 0 {
-		fmt.Printf("%s: OK (%d sounds, inputs: %s)\n", path, len(th.Sounds), strings.Join(theme.Inputs(th), ", "))
-		return
-	}
-
-	fmt.Printf("%s: %d problem(s) found\n", path, len(issues))
-	for _, issue := range issues {
-		fmt.Printf("  - %v\n", issue)
-	}
-	os.Exit(1)
-}
-
-// runMIDIPorts implements `soundscape midi-ports`: list the MIDI output
-// ports --midi-port can send to.
-func runMIDIPorts() {
-	ports, err := midi.Ports()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if len(ports) == 0 {
-		fmt.Println("no MIDI output ports (use --midi-virtual to create one)")
-		return
-	}
-	for _, p := range ports {
-		fmt.Println(p)
-	}
-}
-
-// runSoundFontPresets implements `soundscape soundfont-presets <file.sf2>`:
-// list the instruments a theme's program and bank can pick from it.
-func runSoundFontPresets(args []string) {
-	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: soundscape soundfont-presets <file.sf2>")
-		os.Exit(2)
-	}
-	presets, err := synth.Presets(args[0])
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println("bank  program  name")
-	for _, p := range presets {
-		fmt.Printf("%4d  %7d  %s\n", p.Bank, p.Program, p.Name)
-	}
 }
 
 // removedFlags maps the flags --source and --output replaced to their new

@@ -73,7 +73,7 @@ type Range struct {
 //
 // Program (and optionally Bank) picks the instrument a note or cc sound's
 // channel plays with, on a SoundFont or General MIDI synth: 0 is a piano,
-// 32 an acoustic bass, and so on (see `soundscape soundfont-presets`).
+// 32 an acoustic bass, and so on (see `soundscape soundfont presets`).
 // It's a property of the channel, so sounds sharing a channel must agree.
 type Sound struct {
 	Name        string  `yaml:"name"`

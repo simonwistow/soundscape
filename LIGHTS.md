@@ -25,17 +25,17 @@ errors creep in, and `lights/study-pulse.yaml` flashes it with the forest's bird
 
 ### Pairing
 
-    soundscape hue-pair --bridge 192.168.1.20
+    soundscape hue pair --bridge 192.168.1.20
 
 prints a prompt to press the round link button on top of the bridge. Once you have, it saves the
 bridge's address, its certificate's fingerprint and two keys to `secrets/credentials`, readable by
 you alone. Every later connection checks the certificate against the saved fingerprint. The Hue
 app shows the bridge's address under Settings > My Hue System. Keep the file out of version control.
 `$HUE_CREDENTIALS` names another file, and `$HUE_BRIDGE`, `$HUE_APP_KEY`, `$HUE_CLIENT_KEY` and
-`$HUE_CERT_SHA256` override what's in it. `hue-pair --pin` saves just the certificate's
+`$HUE_CERT_SHA256` override what's in it. `hue pair --pin` saves just the certificate's
 fingerprint, for credentials made some other way.
 
-    soundscape lights-list
+    soundscape hue list
 
 lists the bridge's lights, rooms, zones and entertainment areas, with the names a lights file uses.
 

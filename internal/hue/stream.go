@@ -68,7 +68,7 @@ type streamColor struct {
 
 func openStream(ctx context.Context, c *Client, specs []lights.FixtureSpec, port int) (*streamDriver, error) {
 	if c.creds.ClientKey == "" {
-		return nil, fmt.Errorf("no Hue client key for streaming: run soundscape hue-pair, or set HUE_CLIENT_KEY")
+		return nil, fmt.Errorf("no Hue client key for streaming: run soundscape hue pair, or set HUE_CLIENT_KEY")
 	}
 	psk, err := hex.DecodeString(c.creds.ClientKey)
 	if err != nil {
@@ -79,7 +79,7 @@ func openStream(ctx context.Context, c *Client, specs []lights.FixtureSpec, port
 	for _, s := range specs {
 		a := s.Options["area"]
 		if a == "" {
-			return nil, fmt.Errorf("fixture %s: no area (an entertainment area's name; soundscape lights-list shows them)", s.Name)
+			return nil, fmt.Errorf("fixture %s: no area (an entertainment area's name; soundscape hue list shows them)", s.Name)
 		}
 		if area != "" && !strings.EqualFold(a, area) {
 			return nil, fmt.Errorf("fixture %s: area %q, but another fixture streams to %q: a bridge streams to one area at a time", s.Name, a, area)

@@ -79,7 +79,7 @@ func openREST(ctx context.Context, c *Client, specs []lights.FixtureSpec) (*rest
 	for _, s := range specs {
 		name := s.Options["light"]
 		if name == "" {
-			return nil, fmt.Errorf("fixture %s: no light (a name or id; soundscape lights-list shows them)", s.Name)
+			return nil, fmt.Errorf("fixture %s: no light (a name or id; soundscape hue list shows them)", s.Name)
 		}
 		l, err := findLight(all, name)
 		if err != nil {

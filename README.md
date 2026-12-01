@@ -342,7 +342,7 @@ Or send to a MIDI output port that already exists, such as a synth or macOS's IA
 it in Audio MIDI Setup). A name that matches no port exactly can be part of one name, so `IAC`
 finds `IAC Driver Bus 1`:
 
-    go run ./cmd/soundscape midi-ports
+    go run ./cmd/soundscape midi ports
     go run ./cmd/soundscape --theme pentatonic --output midi:IAC
 
 Each sound's `channel` (0-15) becomes its MIDI channel (1-16 in most software), so a DAW can give
@@ -359,7 +359,7 @@ follows program changes (GarageBand doesn't). In General MIDI, 11 is a vibraphon
 bass, and so on; list the instruments in a SoundFont, with the `bank` and `program` that select
 each, with:
 
-    go run ./cmd/soundscape soundfont-presets /path/to/your.sf2
+    go run ./cmd/soundscape soundfont presets /path/to/your.sf2
 
 A program belongs to a MIDI channel, so sounds that share a channel share an instrument.
 
@@ -411,13 +411,16 @@ SuperCollider, from the OSC messages, much as the built-in player does.
 Philips Hue lamps can follow the soundscape too, drifting from green to red as errors creep in or
 flashing with every bird:
 
-    go run ./cmd/soundscape hue-pair --bridge 192.168.1.20   # once; press the bridge's button
-    go run ./cmd/soundscape lights-list
+    go run ./cmd/soundscape hue pair --bridge 192.168.1.20   # once; press the bridge's button
+    go run ./cmd/soundscape hue list
     go run ./cmd/soundscape --output speakers --output lights:lights/study.yaml
 
 See [LIGHTS.md](LIGHTS.md) for lights files, pulses and the drivers.
 
 ## More options
+
+`soundscape help` lists the commands (`validate`, `themes`, `export`, and those a part such as
+`hue` or `midi` brings) and the flags for playing.
 
 Pin the random seed for a reproducible run:
 
@@ -494,6 +497,7 @@ real recordings are ready:
     internal/osc         OSC output over UDP
     internal/lights      lights output: fixtures, palettes, easing, pulses, the console driver
     internal/hue         Philips Hue: pairing, and the hue (REST) and hue-entertainment (streaming) drivers
+    internal/cli         the subcommands' registry: soundscape help, validate, hue pair, ...
     cmd/soundscape       CLI
     cmd/gensamples       placeholder sample asset generator
     internal/cmd/changelog  CHANGELOG.md linting and release tooling (see RELEASING.md)
@@ -515,6 +519,12 @@ backend that takes events runs at once via `output.Multi`. With none, it falls b
 text-only Console backend. An output that also wants the inputs themselves, not just events
 (lights, which drift with a whole input), implements `output.InputObserver`, and the engine hands
 it the conditioned inputs, weather included, every tick.
+
+Subcommands register themselves with `cli.Register` in an `init()`, in the package they belong
+to, as lights drivers do with `lights.Register`: `internal/hue` brings `soundscape hue pair` and
+`hue list`, `internal/midi` `midi ports`, `internal/synth` `soundfont presets`. A command with a
+`Group` is typed as `soundscape GROUP NAME`. `cmd/soundscape` only has to import the package, and
+`soundscape help` lists it.
 
 ## Next steps
 

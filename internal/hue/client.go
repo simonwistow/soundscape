@@ -141,10 +141,10 @@ var warnUnpinned sync.Once
 // matched against the fingerprint saved when pairing, when there is one.
 func NewClient(creds Credentials) (*Client, error) {
 	if creds.Bridge == "" {
-		return nil, fmt.Errorf("no Hue bridge: set HUE_BRIDGE in %s or the environment (soundscape hue-pair sets it up)", CredentialsFile())
+		return nil, fmt.Errorf("no Hue bridge: set HUE_BRIDGE in %s or the environment (soundscape hue pair sets it up)", CredentialsFile())
 	}
 	if creds.AppKey == "" {
-		return nil, fmt.Errorf("no Hue application key: run soundscape hue-pair, or set HUE_APP_KEY")
+		return nil, fmt.Errorf("no Hue application key: run soundscape hue pair, or set HUE_APP_KEY")
 	}
 	return &Client{creds: creds, http: &http.Client{
 		Timeout:   10 * time.Second,
@@ -160,7 +160,7 @@ func tlsConfig(pin string) *tls.Config {
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if pin == "" {
 				warnUnpinned.Do(func() {
-					log.Printf("hue: the bridge's certificate isn't pinned (no HUE_CERT_SHA256); soundscape hue-pair --pin saves it")
+					log.Printf("hue: the bridge's certificate isn't pinned (no HUE_CERT_SHA256); soundscape hue pair --pin saves it")
 				})
 				return nil
 			}
@@ -168,7 +168,7 @@ func tlsConfig(pin string) *tls.Config {
 				return fmt.Errorf("hue: the bridge sent no certificate")
 			}
 			if got := Fingerprint(raw[0]); !strings.EqualFold(got, pin) {
-				return fmt.Errorf("hue: the bridge's certificate doesn't match HUE_CERT_SHA256 (has the bridge been replaced? soundscape hue-pair --pin updates it)")
+				return fmt.Errorf("hue: the bridge's certificate doesn't match HUE_CERT_SHA256 (has the bridge been replaced? soundscape hue pair --pin updates it)")
 			}
 			return nil
 		},
@@ -246,7 +246,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (json.Ra
 			msg = strings.Join(ds, "; ")
 		}
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-			msg += " (is HUE_APP_KEY right? soundscape hue-pair makes a new one)"
+			msg += " (is HUE_APP_KEY right? soundscape hue pair makes a new one)"
 		}
 		return nil, &StatusError{Code: resp.StatusCode, Msg: fmt.Sprintf("hue: %s %s: %s", method, path, msg)}
 	}
@@ -438,7 +438,7 @@ func findLight(lights []Light, nameOrID string) (Light, error) {
 		names = append(names, l.Metadata.Name)
 	}
 	slices.Sort(names)
-	return Light{}, fmt.Errorf("no light %q on the bridge (it has %s; soundscape lights-list shows them)", nameOrID, quoteAll(names))
+	return Light{}, fmt.Errorf("no light %q on the bridge (it has %s; soundscape hue list shows them)", nameOrID, quoteAll(names))
 }
 
 func quoteAll(ss []string) string {

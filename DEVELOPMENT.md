@@ -105,7 +105,7 @@ selected by bank and program number. A `note`/`cc`-output sound's `program` (and
 note, and again after a hot reload. Every MIDI backend turns it into a bank select (CC 0) and a
 program change, so it also reaches a live General MIDI synth or a `.mid` file. Programs belong to
 channels, so `theme.Validate` rejects sounds on one channel that ask for different ones.
-`soundscape soundfont-presets file.sf2` lists a SoundFont's presets.
+`soundscape soundfont presets file.sf2` lists a SoundFont's presets.
 
 ## Native audio
 
