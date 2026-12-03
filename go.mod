@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/braheezy/shine-mp3 v0.2.0
 	github.com/ebitengine/oto/v3 v3.4.0
+	github.com/gen2brain/malgo v0.11.28
 	github.com/gopacket/gopacket v1.7.4
 	github.com/pion/dtls/v3 v3.1.16
 	github.com/sinshu/go-meltysynth v0.0.0-20230205031334-05d311382fc4

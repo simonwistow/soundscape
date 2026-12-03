@@ -55,6 +55,9 @@ type Kind struct {
 	OptionalTarget bool
 	Options        []string
 	Help           string
+	// More, if set, adds to Help what's only known once everything has
+	// registered, such as the choices an option has.
+	More func() string
 }
 
 // Set is the kinds one flag takes.
@@ -92,6 +95,9 @@ func (s Set) Help() string {
 			form += "[" + sep + o + "=...]"
 		}
 		fmt.Fprintf(&b, "\n  %s\n      %s", form, k.Help)
+		if k.More != nil {
+			fmt.Fprintf(&b, "\n      %s", k.More())
+		}
 	}
 	return b.String()
 }

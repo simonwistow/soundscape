@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	_ "github.com/simonwistow/soundscape/internal/audio"
+	_ "github.com/simonwistow/soundscape/internal/audio/oto"
 	_ "github.com/simonwistow/soundscape/internal/lights"
 	_ "github.com/simonwistow/soundscape/internal/midi"
 	_ "github.com/simonwistow/soundscape/internal/osc"
@@ -20,6 +21,7 @@ func TestParseSpec(t *testing.T) {
 		want output.Spec
 	}{
 		{"speakers", output.Spec{Kind: "speakers"}},
+		{"speakers:backend=malgo", output.Spec{Kind: "speakers", Options: map[string]string{"backend": "malgo"}}},
 		{"console", output.Spec{Kind: "console"}},
 		{"midi-file:session.mid", output.Spec{Kind: "midi-file", Target: "session.mid"}},
 		{"file:storm.mp3", output.Spec{Kind: "file", Target: "storm.mp3"}},
@@ -46,7 +48,8 @@ func TestParseSpecErrors(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"speaker", `unknown output "speaker"`},
 		{"", `unknown output ""`},
-		{"speakers:default", "speakers takes no target"},
+		{"console:all", "console takes no target"},
+		{"speakers:default", `option "default" isn't key=value`},
 		{"osc", "osc needs a target: osc:HOST:PORT"},
 		{"osc:", "osc needs a target"},
 		{"midi-file:a.mid,prefix=/x", "midi-file takes no options"},
@@ -108,5 +111,21 @@ func TestHelpListsEveryKind(t *testing.T) {
 	}
 	if !strings.Contains(help, "osc:HOST:PORT[,prefix=...]") {
 		t.Errorf("output.Help() doesn't show osc's form:\n%s", help)
+	}
+}
+
+// The speakers name the backends built in, and refuse one that isn't
+// before anything is opened.
+func TestSpeakersCheckTheirBackend(t *testing.T) {
+	if help := output.Help(); !strings.Contains(help, "backends: ") {
+		t.Errorf("output.Help() doesn't list the speakers' backends:\n%s", help)
+	}
+	k, _ := output.Lookup("speakers")
+	s, err := output.ParseSpec("speakers:backend=nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Check(s, output.Env{}); err == nil || !strings.Contains(err.Error(), `no audio backend "nope"`) {
+		t.Errorf("speakers:backend=nope: Check = %v", err)
 	}
 }

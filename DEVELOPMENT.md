@@ -111,7 +111,7 @@ channels, so `theme.Validate` rejects sounds on one channel that ask for differe
 
 Two output backends render audio without any external hardware: `internal/synth` (Go-MeltySynth,
 for SF2-driven sounds) and `internal/sampler` (a from-scratch WAV player, for `sample`/
-`sample_loop`-output sounds). Both share `internal/audio`'s renderer->Oto ring buffer and can run
+`sample_loop`-output sounds). Both share `internal/audio`'s renderer->speakers ring buffer and can run
 simultaneously via `output.Multi` if a theme mixes both output styles. Oto provides cross-platform
 audio output; Go-MeltySynth is pure Go and supports SoundFonts.
 

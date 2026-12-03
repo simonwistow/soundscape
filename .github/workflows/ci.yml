@@ -75,6 +75,10 @@ jobs:
       - name: build the command
         run: go build -o soundscape ./cmd/soundscape
 
+      # The miniaudio backend is opt-in; build it so it doesn't rot.
+      - name: build the command with the malgo backend
+        run: go build -tags malgo -o soundscape-malgo ./cmd/soundscape
+
       # Themes, samples and mappings built into the binary.
       - name: go test with built-in themes
         run: go test -tags embed ./...

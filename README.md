@@ -280,7 +280,7 @@ than once to send it to several places at once:
 
 | `--output` | |
 |---|---|
-| `speakers` | plays sample sounds, and note sounds with `--soundfont`, through the audio device |
+| `speakers[:backend=NAME]` | plays sample sounds, and note sounds with `--soundfont`, through the audio device |
 | `file:PATH[,bitrate=KBPS]` | records what the speakers would play to a `.wav` or `.mp3` file |
 | `midi:PORT` | sends note and cc sounds to a MIDI port, live |
 | `midi-virtual:NAME` | creates a virtual MIDI port and sends note and cc sounds to it, live |
@@ -292,6 +292,12 @@ than once to send it to several places at once:
 
 Options follow the target after commas, as `key=value`. Without `speakers` (say, with just
 `--output osc:...`) nothing is played here, so another program can play the samples instead.
+
+The speakers play through [oto](https://github.com/ebitengine/oto). A build with `-tags malgo`
+adds [miniaudio](https://miniaud.io/) (through malgo) as a second way, picked with
+`--output speakers:backend=malgo`, in case oto can't reach a device. It needs cgo, and a C
+compiler, to build. `soundscape help` lists the backends a binary has. Both follow the system's
+default output when it changes, AirPlay included.
 
 ## Recording
 
@@ -488,6 +494,8 @@ real recordings are ready:
     internal/event       abstract sound-event model (Note/Sample/Control)
     internal/output      sound output abstraction (incl. Multi fan-out)
     internal/audio       the mixer: sources (sampler, synth) into sinks (speakers, files)
+    internal/audio/oto   the speakers' default backend, oto
+    internal/audio/malgo the speakers' miniaudio backend, built with -tags malgo
     internal/record      WAV and MP3 file sinks
     internal/clock       real and virtual clocks, for live runs and fast renders
     internal/render      faster-than-real-time rendering on a virtual clock

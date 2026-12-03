@@ -1,6 +1,6 @@
 // Package audio holds small pieces of audio plumbing shared by output
 // backends (SoundFont synth, sample player) that render audio on their own
-// goroutine and feed it to an Oto player.
+// goroutine and feed it to the audio device, through one of the backends.
 package audio
 
 import (
@@ -9,7 +9,7 @@ import (
 )
 
 // Pipe is a bounded blocking byte queue: a renderer goroutine Writes
-// rendered audio as it's produced, and Oto's player goroutine Reads it on
+// rendered audio as it's produced, and the audio backend Reads it on
 // demand. Write blocks while the queue is full, so the audio device paces
 // the renderer and events are heard as soon as the queue allows, rather
 // than the renderer running ahead and building up latency. It implements
@@ -64,6 +64,20 @@ func (p *Pipe) Read(b []byte) (int, error) {
 	p.buf = p.buf[:copy(p.buf, p.buf[n:])]
 	p.cond.Broadcast()
 	return n, nil
+}
+
+// TryRead reads what's queued, up to len(b), without waiting for more:
+// for an audio callback that mustn't block, which plays silence for the
+// rest.
+func (p *Pipe) TryRead(b []byte) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := copy(b, p.buf)
+	p.buf = p.buf[:copy(p.buf, p.buf[n:])]
+	if n > 0 {
+		p.cond.Broadcast()
+	}
+	return n
 }
 
 func (p *Pipe) Close() {

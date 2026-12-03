@@ -15,6 +15,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lights are drawn in segments, from the bottom up, so several bindings can share one gradient lamp, each driving its own `segments`. `mode: meter` fills the segments as the value rises, `mode: spread` slides a stretch of the palette along them, and a pulse with `climb` travels up them. A fixture's `pixels` sets how many segments it's drawn in, and `reverse` turns them the other way up. `lights/study-segments.yaml` shows errors in a Signe's bottom two segments and flashes birds in its top one.
 - `driver: hue` can show a gradient lamp's segments as a Hue gradient: `gradient: blend` fades between them, and `gradient: bands` gives each its own stretch. A Hue light has one brightness, so over REST it takes its brightest segment's; `hue-entertainment` lights each segment separately.
 - `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
+- The speakers can play through more than one audio library: `--output speakers:backend=NAME` picks one, and `soundscape help` lists those built in. oto stays the default; a build with `-tags malgo` adds miniaudio, which needs cgo to build.
 - `soundscape help` (and `-h`) lists every command, as well as the flags for playing.
 
 ### Changed

@@ -5,6 +5,7 @@ package main
 // init(), so adding one is a line here.
 import (
 	_ "github.com/simonwistow/soundscape/internal/audio"      // --output speakers
+	_ "github.com/simonwistow/soundscape/internal/audio/oto"  // the speakers' oto backend
 	_ "github.com/simonwistow/soundscape/internal/fastly"     // --source fastly
 	_ "github.com/simonwistow/soundscape/internal/hue"        // the hue and hue-entertainment lights drivers; soundscape hue
 	_ "github.com/simonwistow/soundscape/internal/lights"     // --output lights
