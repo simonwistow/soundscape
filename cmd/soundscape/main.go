@@ -32,7 +32,7 @@ const sampleRate = 44100
 
 func main() {
 	var (
-		sourceFlag   = flag.String("source", "", "where the telemetry comes from (default fastly if FASTLY_SERVICE_ID is set, else simulate):"+source.Help())
+		sourceFlag   = flag.String("source", "", "where the telemetry comes from (default "+defaultSourceHelp()+"):"+source.Help())
 		mappingsFlag = flag.String("mappings", "", "mapping from the source's metrics to the theme's inputs: a name (mappings/NAME.yaml if there is one, else the built-in one) or a path (default: the one named after the source, e.g. wikipedia for --source wikipedia:wikis=enwiki)")
 		token        = flag.String("token", os.Getenv("FASTLY_API_TOKEN"), "Fastly API token")
 
@@ -250,17 +250,30 @@ func buildVersion() string {
 	return "devel"
 }
 
+// defaultSource is the source without --source: fastly if
+// FASTLY_SERVICE_ID is set and this soundscape has it, else simulate.
+func defaultSource(serviceID string) string {
+	if _, ok := source.Lookup("fastly"); ok && serviceID != "" {
+		return "fastly"
+	}
+	return "simulate"
+}
+
+func defaultSourceHelp() string {
+	if _, ok := source.Lookup("fastly"); ok {
+		return "fastly if FASTLY_SERVICE_ID is set, else simulate"
+	}
+	return "simulate"
+}
+
 // pickSource works out the source and the mapping file: --source, else
-// fastly if FASTLY_SERVICE_ID is set, else simulate; and --mappings, else
+// defaultSource; and --mappings, else
 // the mapping named after the source. A recording's metrics could be
 // anyone's, so a file source needs --mappings, unless it's an access log
 // or a packet capture, whose metrics soundscape names.
 func pickSource(sourceFlag, mappingsFlag string) (source.Spec, assets.File, error) {
 	if sourceFlag == "" {
-		sourceFlag = "simulate"
-		if os.Getenv("FASTLY_SERVICE_ID") != "" {
-			sourceFlag = "fastly"
-		}
+		sourceFlag = defaultSource(os.Getenv("FASTLY_SERVICE_ID"))
 	}
 	spec, err := source.ParseSpec(sourceFlag)
 	if err != nil {

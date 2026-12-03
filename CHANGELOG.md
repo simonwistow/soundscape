@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `driver: hue` can show a gradient lamp's segments as a Hue gradient: `gradient: blend` fades between them, and `gradient: bands` gives each its own stretch. A Hue light has one brightness, so over REST it takes its brightest segment's; `hue-entertainment` lights each segment separately.
 - `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
 - The speakers can play through more than one audio library: `--output speakers:backend=NAME` picks one, and `soundscape help` lists those built in. oto stays the default; a build with `-tags malgo` adds miniaudio, which needs cgo to build.
+- Build tags leave parts out: `nooto`, `nohue`, `nomidi`, `noosc`, `norecord`, `notelemetry`, `nofastly`, `noprometheus` and `nowikipedia`. With all of them soundscape builds without cgo. README.md lists what each leaves out.
 - `soundscape help` (and `-h`) lists every command, as well as the flags for playing.
 
 ### Changed

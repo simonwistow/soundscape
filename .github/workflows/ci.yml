@@ -45,6 +45,32 @@ jobs:
             exit 1
           fi
 
+  # Every part that can be left out, left out: the build stays cgo-free,
+  # and nothing else leans on a part as though it were always there.
+  minimal:
+    name: build without the optional parts
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -tags nooto,nofastly,nohue,nomidi,noosc,noprometheus,norecord,notelemetry,nowikipedia -o soundscape ./cmd/soundscape
+      - name: run
+        run: |
+          ./soundscape version
+          # Without fastly, FASTLY_SERVICE_ID mustn't make it the default.
+          FASTLY_SERVICE_ID=x ./soundscape --duration 1m --output console > /dev/null
+          if ./soundscape help | grep -Eq 'fastly|soundscape hue'; then
+            echo "soundscape help lists a part the tags left out:"
+            ./soundscape help
+            exit 1
+          fi
+
   test:
     name: test (${{ matrix.os }})
     strategy:

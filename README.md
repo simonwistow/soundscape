@@ -262,6 +262,28 @@ That adds about 9 MB to it. A name is still looked for on disk first, and only t
 built-in ones, so a copy on disk takes over: run from a checkout, it plays the files you can see
 and edit. A path is always read from disk.
 
+### Leaving parts out
+
+Most sources, outputs and drivers can be left out with a build tag, for a smaller binary, or one
+that builds without their dependencies:
+
+| tag | leaves out |
+|---|---|
+| `nooto` | oto, the speakers' default audio library (ALSA, through cgo, on Linux) |
+| `nohue` | Philips Hue lights and `soundscape hue` |
+| `nomidi` | the `midi`, `midi-virtual` and `midi-file` outputs and `soundscape midi` (RtMidi, through cgo) |
+| `noosc` | the `osc` output |
+| `norecord` | the `file` output, recording WAV and MP3 |
+| `notelemetry` | the `file` source and the `telemetry` output |
+| `nofastly`, `noprometheus`, `nowikipedia` | those sources |
+
+    go build -tags nohue,nomidi -o soundscape ./cmd/soundscape
+
+With all of them, soundscape builds without cgo (`CGO_ENABLED=0`), and keeps the `simulate`
+source, the `console` and `lights` outputs and the theme commands; without an audio library it
+can't play through the speakers. One tag works the other way: `malgo` adds a second audio library
+(see [Outputs](#outputs)). `soundscape help` lists what a binary has.
+
 List what a name can pick, and where each comes from:
 
     go run -tags embed ./cmd/soundscape themes
@@ -538,8 +560,11 @@ own (`output.Watcher`) has them watched; one that records the raw metrics is an
 Subcommands register themselves with `cli.Register` in an `init()`, in the package they belong
 to, as lights drivers do with `lights.Register`: `internal/hue` brings `soundscape hue pair` and
 `hue list`, `internal/midi` `midi ports`, `internal/synth` `soundfont presets`. A command with a
-`Group` is typed as `soundscape GROUP NAME`. `cmd/soundscape` only has to import the package
-(`cmd/soundscape/plugins.go` lists them), and `soundscape help` lists it.
+`Group` is typed as `soundscape GROUP NAME`. `cmd/soundscape` only has to import the package,
+and `soundscape help` lists it. A part that can be left out has its import in a file of its own,
+`cmd/soundscape/plugin_NAME.go`, built unless the `noNAME` tag is given (`//go:build !noNAME`);
+`cmd/soundscape/plugins.go` imports the parts that are always built in. Add a new part's tag to
+the table in [Leaving parts out](#leaving-parts-out) and to CI's build without them.
 
 ## Next steps
 

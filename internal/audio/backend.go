@@ -61,7 +61,7 @@ func Backends() []Backend {
 func backendNamed(name string) (Backend, error) {
 	all := Backends()
 	if len(all) == 0 {
-		return Backend{}, fmt.Errorf("this soundscape was built without an audio backend")
+		return Backend{}, fmt.Errorf("this soundscape was built without an audio backend, so it can't play through the speakers: give another --output, such as console")
 	}
 	if name == "" {
 		return all[0], nil

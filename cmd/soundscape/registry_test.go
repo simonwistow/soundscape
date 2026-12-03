@@ -109,3 +109,14 @@ func TestMappingReloadKeepsQueries(t *testing.T) {
 		}
 	}
 }
+
+// FASTLY_SERVICE_ID picks fastly when --source doesn't say. A build
+// without fastly ignores it, which CI's minimal build checks.
+func TestDefaultSource(t *testing.T) {
+	if got := defaultSource("SID"); got != "fastly" {
+		t.Errorf("defaultSource(SID) = %q, want fastly", got)
+	}
+	if got := defaultSource(""); got != "simulate" {
+		t.Errorf("defaultSource(\"\") = %q, want simulate", got)
+	}
+}
