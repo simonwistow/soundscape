@@ -38,15 +38,22 @@ type Config struct {
 }
 
 // Fixture is one fixture's entry: its driver, an optional brightness cap,
-// and whatever else its driver wants.
+// how many segments to draw it in, which way up they go, and whatever
+// else its driver wants.
 type Fixture struct {
 	Driver        string
 	MaxBrightness float64
-	Options       map[string]string
+	// Pixels is how many segments the engine draws the fixture in; 0
+	// means as many as its driver has.
+	Pixels int
+	// Reverse puts segment 1 at the driver's last pixel rather than its
+	// first, for a light that's the other way up.
+	Reverse bool
+	Options map[string]string
 }
 
-// UnmarshalYAML takes driver and max_brightness out, and keeps every other
-// key as a driver option.
+// UnmarshalYAML takes driver, max_brightness, pixels and reverse out, and
+// keeps every other key as a driver option.
 func (f *Fixture) UnmarshalYAML(n *yaml.Node) error {
 	var raw map[string]any
 	if err := n.Decode(&raw); err != nil {
@@ -70,6 +77,18 @@ func (f *Fixture) UnmarshalYAML(n *yaml.Node) error {
 			default:
 				return fmt.Errorf("line %d: max_brightness should be a number from 0 to 1", n.Line)
 			}
+		case "pixels":
+			p, ok := v.(int)
+			if !ok || p < 1 || p > maxPixels {
+				return fmt.Errorf("line %d: pixels should be a whole number from 1 to %d", n.Line, maxPixels)
+			}
+			f.Pixels = p
+		case "reverse":
+			r, ok := v.(bool)
+			if !ok {
+				return fmt.Errorf("line %d: reverse should be true or false", n.Line)
+			}
+			f.Reverse = r
 		default:
 			f.Options[k] = fmt.Sprint(v)
 		}
@@ -77,17 +96,27 @@ func (f *Fixture) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// Palette is a list of stops, in order of At, that a binding's value
-// picks a colour and brightness from, blending between the stops either
-// side of it.
+// maxPixels bounds a fixture's segments.
+const maxPixels = 1024
+
+// Palette maps a binding's value to a colour and brightness: a list of
+// stops, in order, each at a value. A stop with At blends from the stop
+// before it; a stop with From is a threshold, where the colour changes at
+// once and holds until the next stop.
 type Palette []Stop
 
 type Stop struct {
-	At         float64 `yaml:"at"`
-	Color      string  `yaml:"color"`
-	Brightness float64 `yaml:"brightness"`
+	At    *float64 `yaml:"at"`
+	From  *float64 `yaml:"from"`
+	Color string   `yaml:"color"`
+	// Brightness is optional: a stop without one keeps the brightness of
+	// the stop before it (or full, for the first).
+	Brightness *float64 `yaml:"brightness"`
 
-	rgb RGB
+	pos    float64 // At or From
+	jump   bool    // From: no blend from the stop before
+	bright float64
+	rgb    RGB
 }
 
 // Binding drives a fixture from a channel: a theme input (or weather), or
@@ -99,22 +128,64 @@ type Stop struct {
 // smoothing. A Color instead of a palette shows that colour, at a
 // brightness that follows the value.
 //
+// Meter mode fills the fixture's segments from the first as the value
+// rises, each in the palette's colour for its height. Spread mode draws
+// a stretch of the palette Width wide along them, centred on the value.
+// Both ease as ambient mode does.
+//
 // In pulse mode the fixture flashes with a sound's events instead, as
 // bright as each note or sample is loud (or the palette's colour for
-// that), fading away with time constant Decay (default 400ms). Pulses
-// want a driver that updates many times a second, such as
+// that), fading away with time constant Decay (default 400ms). With
+// Climb, each flash travels from the first segment to the last over that
+// long. Pulses want a driver that updates many times a second, such as
 // hue-entertainment.
+//
+// Segments, counting from 1, limits a binding to some of the fixture's
+// segments, so that several bindings can share a fixture; the default is
+// all of them. Hysteresis holds a colour past a palette's threshold
+// until the value falls that far below it, so that a value hovering at
+// the threshold doesn't flicker.
 type Binding struct {
-	Fixture string        `yaml:"fixture"`
-	Input   string        `yaml:"input"`
-	Sound   string        `yaml:"sound"`
-	Mode    string        `yaml:"mode"`
-	Palette string        `yaml:"palette"`
-	Color   string        `yaml:"color"`
-	Rise    time.Duration `yaml:"rise"`
-	Fall    time.Duration `yaml:"fall"`
-	Decay   time.Duration `yaml:"decay"`
+	Fixture    string        `yaml:"fixture"`
+	Input      string        `yaml:"input"`
+	Sound      string        `yaml:"sound"`
+	Mode       string        `yaml:"mode"`
+	Palette    string        `yaml:"palette"`
+	Color      string        `yaml:"color"`
+	Rise       time.Duration `yaml:"rise"`
+	Fall       time.Duration `yaml:"fall"`
+	Decay      time.Duration `yaml:"decay"`
+	Segments   []int         `yaml:"segments"`
+	Width      *float64      `yaml:"width"`
+	Climb      time.Duration `yaml:"climb"`
+	Hysteresis *float64      `yaml:"hysteresis"`
 }
+
+const (
+	defaultWidth      = 0.3
+	defaultHysteresis = 0.03
+)
+
+// width is how much of the palette a spread binding shows.
+func (b Binding) width() float64 {
+	if b.Width == nil {
+		return defaultWidth
+	}
+	return *b.Width
+}
+
+// hysteresis is how far below a threshold the value has to fall before
+// the colour goes back.
+func (b Binding) hysteresis() float64 {
+	if b.Hysteresis == nil {
+		return defaultHysteresis
+	}
+	return *b.Hysteresis
+}
+
+// pulse reports whether the binding flashes with events, rather than
+// following an input.
+func (b Binding) pulse() bool { return b.Mode == "pulse" }
 
 // Quiet caps every fixture's brightness between From and To, local time
 // ("23:00" to "07:00" spans midnight).
@@ -190,44 +261,98 @@ func (c *Config) validate() []error {
 		}
 		for i := range p {
 			s := &p[i]
+			where := fmt.Sprintf("palette %s, stop %d", name, i+1)
 			rgb, err := ParseColor(s.Color)
 			if err != nil {
-				add("palette %s, stop %d: %v", name, i+1, err)
+				add("%s: %v", where, err)
 			}
 			s.rgb = rgb
-			if s.At < 0 || s.At > 1 {
-				add("palette %s, stop %d: at %v should be from 0 to 1", name, i+1, s.At)
+			key := "at"
+			switch {
+			case (s.At == nil) == (s.From == nil):
+				add("%s: give at (to blend from the stop before) or from (to change at once), not both or neither", where)
+				continue
+			case s.At != nil:
+				s.pos = *s.At
+			default:
+				s.pos, s.jump, key = *s.From, true, "from"
 			}
-			if s.Brightness < 0 || s.Brightness > 1 {
-				add("palette %s, stop %d: brightness %v should be from 0 to 1", name, i+1, s.Brightness)
+			if s.pos < 0 || s.pos > 1 {
+				add("%s: %s %v should be from 0 to 1", where, key, s.pos)
 			}
-			if i > 0 && s.At <= p[i-1].At {
-				add("palette %s, stop %d: at %v should be after the stop before (%v)", name, i+1, s.At, p[i-1].At)
+			switch {
+			case s.Brightness != nil:
+				s.bright = *s.Brightness
+				if s.bright < 0 || s.bright > 1 {
+					add("%s: brightness %v should be from 0 to 1", where, s.bright)
+				}
+			case i > 0:
+				s.bright = p[i-1].bright
+			default:
+				s.bright = 1
+			}
+			if i > 0 && s.pos <= p[i-1].pos {
+				add("%s: %s %v should be after the stop before (%v)", where, key, s.pos, p[i-1].pos)
 			}
 		}
 	}
 
-	bound := map[string]int{}
+	// bound is which binding drives each fixture's segments, by fixture
+	// and then segment (0 for a binding to all of them).
+	bound := map[string]map[int]int{}
 	for i, b := range c.Bindings {
 		where := fmt.Sprintf("binding %d (%s)", i+1, b.Fixture)
-		if _, ok := c.Fixtures[b.Fixture]; !ok {
+		f, ok := c.Fixtures[b.Fixture]
+		if !ok {
 			add("%s: no fixture %q", where, b.Fixture)
 		}
-		if prev, ok := bound[b.Fixture]; ok {
-			add("%s: fixture %s is already driven by binding %d", where, b.Fixture, prev)
+		if bound[b.Fixture] == nil {
+			bound[b.Fixture] = map[int]int{}
 		}
-		bound[b.Fixture] = i + 1
+		segs := b.Segments
+		if len(segs) == 0 {
+			segs = []int{0}
+		}
+		for _, s := range segs {
+			if len(b.Segments) > 0 && (s < 1 || (f.Pixels > 0 && s > f.Pixels)) {
+				add("%s: segment %d should be from 1 to the fixture's pixels", where, s)
+			}
+			for other, prev := range bound[b.Fixture] {
+				if prev == i+1 {
+					if other == s {
+						add("%s: segment %d is listed twice", where, s)
+					}
+					continue
+				}
+				if other == s || other == 0 || s == 0 {
+					add("%s: fixture %s is already driven by binding %d%s", where, b.Fixture, prev, segmentNote(s, other))
+					break
+				}
+			}
+			if _, dup := bound[b.Fixture][s]; !dup {
+				bound[b.Fixture][s] = i + 1
+			}
+		}
 		if (b.Input == "") == (b.Sound == "") {
 			add("%s: give an input or a sound, not both or neither", where)
 		}
 		switch b.Mode {
-		case "", "ambient":
+		case "", "ambient", "meter", "spread":
 		case "pulse":
 			if b.Sound == "" {
 				add("%s: mode pulse flashes with a sound's events, so it needs a sound", where)
 			}
 		default:
-			add("%s: mode %q should be ambient or pulse", where, b.Mode)
+			add("%s: mode %q should be ambient, meter, spread or pulse", where, b.Mode)
+		}
+		if b.Width != nil && (b.Mode != "spread" || *b.Width < 0 || *b.Width > 1) {
+			add("%s: width is for mode spread, from 0 to 1", where)
+		}
+		if b.Climb != 0 && (!b.pulse() || b.Climb < 0) {
+			add("%s: climb is for mode pulse, and can't be negative", where)
+		}
+		if b.Hysteresis != nil && (*b.Hysteresis < 0 || *b.Hysteresis > 0.5) {
+			add("%s: hysteresis %v should be from 0 to 0.5", where, *b.Hysteresis)
 		}
 		switch {
 		case b.Palette != "" && b.Color != "":
@@ -267,6 +392,15 @@ func (c *Config) validate() []error {
 	return issues
 }
 
+// segmentNote says which segment two bindings both drive, if it's one in
+// particular.
+func segmentNote(s, other int) string {
+	if s != 0 && s == other {
+		return fmt.Sprintf(" (segment %d)", s)
+	}
+	return ""
+}
+
 // minutes parses "HH:MM" into minutes past midnight.
 func minutes(s string) (int, error) {
 	t, err := time.Parse("15:04", s)
@@ -286,17 +420,25 @@ func (q *Quiet) covers(t time.Time) bool {
 }
 
 // specs returns the fixtures in name order, every one on driver if it's
-// set (a preview).
+// set (a preview). A preview can't ask the real driver how many segments
+// a fixture has, so one that doesn't say gets as many as its bindings use.
 func (c Config) specs(driver string) []FixtureSpec {
 	names := sortedKeys(c.Fixtures)
 	out := make([]FixtureSpec, len(names))
 	for i, n := range names {
 		f := c.Fixtures[n]
-		d := f.Driver
+		d, pixels := f.Driver, f.Pixels
 		if driver != "" {
 			d = driver
+			if pixels == 0 {
+				for _, b := range c.Bindings {
+					if b.Fixture == n && len(b.Segments) > 0 {
+						pixels = max(pixels, slices.Max(b.Segments))
+					}
+				}
+			}
 		}
-		out[i] = FixtureSpec{Name: n, Driver: d, Options: f.Options, MaxBrightness: f.MaxBrightness}
+		out[i] = FixtureSpec{Name: n, Driver: d, Options: f.Options, MaxBrightness: f.MaxBrightness, Pixels: pixels}
 	}
 	return out
 }

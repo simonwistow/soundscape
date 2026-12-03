@@ -61,6 +61,10 @@ type FixtureSpec struct {
 	Driver        string
 	Options       map[string]string
 	MaxBrightness float64 // 0 means 1
+	// Pixels is how many segments the lights file draws the fixture in,
+	// if it says: a driver that can show any number (the console, a
+	// gradient) may show that many.
+	Pixels int
 }
 
 // DriverFactory opens a driver for the fixtures a config gives it.

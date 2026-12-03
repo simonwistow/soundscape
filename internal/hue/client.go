@@ -296,6 +296,12 @@ type Light struct {
 		} `json:"gamut"`
 		GamutType string `json:"gamut_type"`
 	} `json:"color"`
+	// Gradient is set for a light, such as a Signe, that can show a
+	// gradient of colours along it.
+	Gradient *struct {
+		PointsCapable int      `json:"points_capable"`
+		ModeValues    []string `json:"mode_values"`
+	} `json:"gradient"`
 }
 
 // Gamut is the light's colour gamut; gamut C when it doesn't say.

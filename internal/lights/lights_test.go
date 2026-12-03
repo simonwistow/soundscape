@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -29,7 +30,10 @@ func init() {
 	Register("fake", func(specs []FixtureSpec) (Driver, error) {
 		d := &fakeDriver{}
 		for _, s := range specs {
-			d.fixtures = append(d.fixtures, FixtureInfo{Name: s.Name, Pixels: 1, MaxRate: fakeMaxRate})
+			// channels: N gives a fixture N pixels, as a light with
+			// several channels has.
+			n, _ := strconv.Atoi(s.Options["channels"])
+			d.fixtures = append(d.fixtures, FixtureInfo{Name: s.Name, Pixels: max(n, 1), MaxRate: fakeMaxRate})
 		}
 		lastFake = d
 		return d, nil
@@ -46,13 +50,19 @@ func (d *fakeDriver) Close() error { d.closed = true; return nil }
 // last returns the most recent pixel sent for fixture, failing if none was.
 func (d *fakeDriver) last(t *testing.T, fixture string) Pixel {
 	t.Helper()
+	return d.lastAll(t, fixture)[0]
+}
+
+// lastAll returns the most recent pixels sent for fixture.
+func (d *fakeDriver) lastAll(t *testing.T, fixture string) []Pixel {
+	t.Helper()
 	for i := len(d.frames) - 1; i >= 0; i-- {
 		if px, ok := d.frames[i].Fixtures[fixture]; ok {
-			return px[0]
+			return px
 		}
 	}
 	t.Fatalf("nothing sent for %s", fixture)
-	return Pixel{}
+	return nil
 }
 
 const healthYAML = `

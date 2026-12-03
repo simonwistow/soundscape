@@ -8,10 +8,12 @@ package lights
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,8 +50,9 @@ type Lights struct {
 	owner   map[string]Driver
 	info    map[string]FixtureInfo
 
-	state map[string]*fixtureState // by fixture name
-	last  time.Time
+	fixtures map[string]*fixtureState // by fixture name
+	bindings map[string]*bindingState // by bindingKey
+	last     time.Time
 
 	// now is the time pulses are drawn at; time.Now, except in tests.
 	now func() time.Time
@@ -58,14 +61,26 @@ type Lights struct {
 	pulsesDone chan struct{}
 }
 
+// fixtureState is what a fixture shows: every segment, as its bindings
+// last drew them, and what was last sent.
 type fixtureState struct {
-	value   float64 // an ambient binding's eased value
+	pixels []Pixel
+	sent   []Pixel // nil until something's sent
+	sentAt time.Time
+}
+
+// bindingState is what a binding remembers between draws.
+type bindingState struct {
+	value   float64 // the eased value, for a binding to an input
 	started bool
-	level   float64 // a pulse binding's flash, as of levelAt
-	levelAt time.Time
-	flashes []flash // flashes held back by the config's delay
-	sent    *Pixel  // the last pixel sent, if any
-	sentAt  time.Time
+	held    float64 // the palette threshold hysteresis is holding, if any
+	flashes []flash // a pulse binding's recent and pending flashes
+}
+
+// bindingKey identifies a binding across reloads: its fixture and
+// segments, which no other binding shares.
+func bindingKey(b Binding) string {
+	return fmt.Sprint(b.Fixture, b.Segments)
 }
 
 // flash is a pulse to show at a time.
@@ -87,7 +102,8 @@ const (
 
 // New opens the drivers cfg names and returns a lights output.
 func New(cfg Config, opts Options) (*Lights, error) {
-	l := &Lights{cfg: cfg, preview: opts.Preview, sounds: opts.Sounds, state: map[string]*fixtureState{}, now: time.Now}
+	l := &Lights{cfg: cfg, preview: opts.Preview, sounds: opts.Sounds,
+		fixtures: map[string]*fixtureState{}, bindings: map[string]*bindingState{}, now: time.Now}
 	if err := l.open(cfg); err != nil {
 		return nil, err
 	}
@@ -102,27 +118,61 @@ func (l *Lights) driverOverride() string {
 	return ""
 }
 
-// open opens cfg's drivers and, once they're all open, closes the old ones.
+// open opens cfg's drivers and, once they're all open and cfg's segments
+// check out against them, closes the old ones.
 func (l *Lights) open(cfg Config) error {
 	ds, owner, err := openDrivers(cfg.specs(l.driverOverride()))
 	if err != nil {
 		return err
 	}
+	info := map[string]FixtureInfo{}
+	for _, d := range ds {
+		for _, fi := range d.Fixtures() {
+			info[fi.Name] = fi
+		}
+	}
+	if err := checkSegments(cfg, info); err != nil {
+		for _, d := range ds {
+			_ = d.Close()
+		}
+		return err
+	}
 	for _, d := range l.drivers {
 		_ = d.Close()
 	}
-	l.drivers, l.owner = ds, owner
-	l.info = map[string]FixtureInfo{}
-	for _, d := range ds {
-		for _, fi := range d.Fixtures() {
-			l.info[fi.Name] = fi
+	l.drivers, l.owner, l.info = ds, owner, info
+	return nil
+}
+
+// checkSegments checks that every binding's segments are among its
+// fixture's, which only the driver may know.
+func checkSegments(cfg Config, info map[string]FixtureInfo) error {
+	var issues []error
+	for i, b := range cfg.Bindings {
+		n := pixelsIn(cfg, info, b.Fixture)
+		for _, s := range b.Segments {
+			if s > n {
+				issues = append(issues, fmt.Errorf("binding %d (%s): segment %d, but %s has %d", i+1, b.Fixture, s, b.Fixture, n))
+			}
 		}
+	}
+	if len(issues) > 0 {
+		return joinIssues(issues)
 	}
 	return nil
 }
 
+// pixelsIn is how many segments cfg draws a fixture in: as many as the
+// file says, or else as its driver has.
+func pixelsIn(cfg Config, info map[string]FixtureInfo, fixture string) int {
+	if n := cfg.Fixtures[fixture].Pixels; n > 0 {
+		return n
+	}
+	return max(info[fixture].Pixels, 1)
+}
+
 // Reload swaps in a new config (already loaded and checked), reopening
-// the drivers only if the fixtures changed. Fixtures that are still there
+// the drivers only if the fixtures changed. Bindings that are still there
 // keep easing from where they were.
 func (l *Lights) Reload(cfg Config) error {
 	l.mu.Lock()
@@ -131,16 +181,21 @@ func (l *Lights) Reload(cfg Config) error {
 		if err := l.open(cfg); err != nil {
 			return err
 		}
+	} else if err := checkSegments(cfg, l.info); err != nil {
+		return err
 	}
-	for name := range l.state {
-		if _, ok := cfg.Fixtures[name]; !ok {
-			delete(l.state, name)
+	keep := map[string]bool{}
+	for _, b := range cfg.Bindings {
+		keep[bindingKey(b)] = true
+	}
+	for k := range l.bindings {
+		if !keep[k] {
+			delete(l.bindings, k)
 		}
 	}
-	// A changed binding should show at once, deadband or not.
-	for _, st := range l.state {
-		st.sent = nil
-	}
+	// A fixture starts again from dark, and a changed binding should show
+	// at once, deadband or not.
+	l.fixtures = map[string]*fixtureState{}
 	l.cfg = cfg
 	l.startPulses()
 	return nil
@@ -177,54 +232,84 @@ func (l *Lights) Send(e event.Event) error {
 	defer l.mu.Unlock()
 	now := l.now()
 	for _, b := range l.cfg.Bindings {
-		if b.Mode != "pulse" || b.Sound != actor {
+		if !b.pulse() || b.Sound != actor {
 			continue
 		}
-		st := l.stateFor(b.Fixture)
-		if len(st.flashes) < maxFlashes {
-			st.flashes = append(st.flashes, flash{at: now.Add(l.cfg.Delay), intensity: intensity})
+		bs := l.bindingFor(b)
+		if len(bs.flashes) < maxFlashes {
+			bs.flashes = append(bs.flashes, flash{at: now.Add(l.cfg.Delay), intensity: intensity})
 		}
-		// Without a delay, show it at once rather than at the next draw.
-		catchUp(st, b, now)
 	}
 	return nil
 }
 
-// catchUp takes in the flashes that are due by t, each as bright as it
-// is or as what's left of the flash before, whichever is brighter.
-func catchUp(st *fixtureState, b Binding, t time.Time) {
-	n := 0
-	for _, f := range st.flashes {
+func decayOf(b Binding) time.Duration {
+	if b.Decay <= 0 {
+		return defaultDecay
+	}
+	return b.Decay
+}
+
+// level is a pulse binding's flash at t: the brightest of its flashes
+// shown by then, each fading from when it was shown, so a quiet flash
+// doesn't cut a loud one short.
+func (bs *bindingState) level(b Binding, t time.Time) float64 {
+	tau := decayOf(b).Seconds()
+	v := 0.0
+	for _, f := range bs.flashes {
 		if f.at.After(t) {
 			break
 		}
-		st.level = math.Max(decayed(st, b, f.at), f.intensity)
-		st.levelAt = f.at
+		v = math.Max(v, f.intensity*math.Exp(-t.Sub(f.at).Seconds()/tau))
+	}
+	return v
+}
+
+// forget drops the flashes that have faded out everywhere by now, the
+// last segment of a climb included.
+func (bs *bindingState) forget(b Binding, now time.Time) {
+	gone := now.Add(-b.Climb - 10*decayOf(b))
+	n := 0
+	for n < len(bs.flashes) && bs.flashes[n].at.Before(gone) {
 		n++
 	}
-	st.flashes = st.flashes[n:]
+	bs.flashes = bs.flashes[n:]
 }
 
-// decayed is a pulse binding's flash level, faded to t.
-func decayed(st *fixtureState, b Binding, t time.Time) float64 {
-	if st.levelAt.IsZero() {
-		return 0
+func (l *Lights) bindingFor(b Binding) *bindingState {
+	k := bindingKey(b)
+	bs := l.bindings[k]
+	if bs == nil {
+		bs = &bindingState{held: math.Inf(-1)}
+		l.bindings[k] = bs
 	}
-	tau := b.Decay
-	if tau <= 0 {
-		tau = defaultDecay
-	}
-	dt := math.Max(0, t.Sub(st.levelAt).Seconds())
-	return st.level * math.Exp(-dt/tau.Seconds())
+	return bs
 }
 
-func (l *Lights) stateFor(fixture string) *fixtureState {
-	st := l.state[fixture]
+// fixtureFor is a fixture's state, its segments all dark to begin with.
+func (l *Lights) fixtureFor(name string) *fixtureState {
+	st := l.fixtures[name]
 	if st == nil {
-		st = &fixtureState{}
-		l.state[fixture] = st
+		st = &fixtureState{pixels: make([]Pixel, pixelsIn(l.cfg, l.info, name))}
+		l.fixtures[name] = st
 	}
 	return st
+}
+
+// segments are the fixture's pixels a binding draws, counting from 0.
+func (l *Lights) segments(b Binding) []int {
+	if len(b.Segments) > 0 {
+		out := make([]int, len(b.Segments))
+		for i, s := range b.Segments {
+			out[i] = s - 1
+		}
+		return out
+	}
+	out := make([]int, pixelsIn(l.cfg, l.info, b.Fixture))
+	for i := range out {
+		out[i] = i
+	}
+	return out
 }
 
 // startPulses runs the pulse loop while there are pulse bindings, and
@@ -232,7 +317,7 @@ func (l *Lights) stateFor(fixture string) *fixtureState {
 func (l *Lights) startPulses() {
 	want := false
 	for _, b := range l.cfg.Bindings {
-		if b.Mode == "pulse" {
+		if b.pulse() {
 			want = true
 		}
 	}
@@ -269,16 +354,28 @@ func (l *Lights) drawPulses() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	frames := map[Driver]Frame{}
+	drawn := map[string]bool{}
 	for _, b := range l.cfg.Bindings {
-		if b.Mode != "pulse" {
+		if !b.pulse() {
 			continue
 		}
-		st := l.stateFor(b.Fixture)
-		catchUp(st, b, now)
-		l.queue(frames, b, st, l.pixel(b, decayed(st, b, now), now), now)
+		bs := l.bindingFor(b)
+		bs.forget(b, now)
+		segs := l.segments(b)
+		px := make([]Pixel, len(segs))
+		for i := range segs {
+			// With a climb, each segment sees the flashes a little later
+			// than the one below it.
+			t := now
+			if len(segs) > 1 {
+				t = now.Add(-time.Duration(float64(b.Climb) * float64(i) / float64(len(segs)-1)))
+			}
+			px[i] = l.pixel(b, l.colour(b, bs.level(b, t)), now)
+		}
+		l.draw(b, segs, px)
+		drawn[b.Fixture] = true
 	}
-	l.apply(frames)
+	l.send(drawn, now)
 }
 
 // OnInputs eases every bound fixture towards its channel's value and
@@ -293,9 +390,9 @@ func (l *Lights) OnInputs(t time.Time, in map[string]float64) {
 	}
 	l.last = t
 
-	frames := map[Driver]Frame{}
+	drawn := map[string]bool{}
 	for _, b := range l.cfg.Bindings {
-		if b.Mode == "pulse" {
+		if b.pulse() {
 			continue
 		}
 		input := b.Input
@@ -304,46 +401,125 @@ func (l *Lights) OnInputs(t time.Time, in map[string]float64) {
 		}
 		target := clamp01(in[input])
 
-		st := l.stateFor(b.Fixture)
-		if !st.started {
+		bs := l.bindingFor(b)
+		if !bs.started {
 			// Show where things are now rather than fading up from dark.
-			st.value, st.started = target, true
+			bs.value, bs.started = target, true
 		} else {
 			tau := b.Rise
-			if target < st.value {
+			if target < bs.value {
 				tau = b.Fall
 			}
-			st.value = ease(st.value, target, dt, tau)
+			bs.value = ease(bs.value, target, dt, tau)
 		}
 
-		l.queue(frames, b, st, l.pixel(b, st.value, t), t)
+		segs := l.segments(b)
+		l.draw(b, segs, l.ambient(b, bs, len(segs), t))
+		drawn[b.Fixture] = true
+	}
+	l.send(drawn, t)
+}
+
+// ambient is what a binding to an input shows on its n segments, for its
+// eased value.
+func (l *Lights) ambient(b Binding, bs *bindingState, n int, t time.Time) []Pixel {
+	v := bs.value
+	px := make([]Pixel, n)
+	switch b.Mode {
+	case "meter":
+		// Each segment lights as the value passes through its share of
+		// the range, in the colour for its middle.
+		for i := range px {
+			c := l.colour(b, (float64(i)+0.5)/float64(n))
+			if b.Palette == "" {
+				c.Brightness = 1
+			}
+			c.Brightness *= clamp01(v*float64(n) - float64(i))
+			px[i] = l.pixel(b, c, t)
+		}
+	case "spread":
+		for i := range px {
+			pos := (float64(i)+0.5)/float64(n) - 0.5
+			px[i] = l.pixel(b, l.colour(b, v+pos*b.width()), t)
+		}
+	default:
+		if b.Palette != "" {
+			v = l.cfg.Palettes[b.Palette].hold(v, &bs.held, b.hysteresis())
+		}
+		c := l.pixel(b, l.colour(b, v), t)
+		for i := range px {
+			px[i] = c
+		}
+	}
+	return px
+}
+
+// draw puts a binding's pixels on its segments of the fixture.
+func (l *Lights) draw(b Binding, segs []int, px []Pixel) {
+	st := l.fixtureFor(b.Fixture)
+	for i, s := range segs {
+		if s < len(st.pixels) {
+			st.pixels[s] = px[i]
+		}
+	}
+}
+
+// send hands the drawn fixtures to their drivers, those whose change
+// would show and whose driver can take an update so soon.
+func (l *Lights) send(drawn map[string]bool, t time.Time) {
+	frames := map[Driver]Frame{}
+	for _, name := range sortedKeys(drawn) {
+		st := l.fixtureFor(name)
+		info := l.info[name]
+		if st.sent != nil {
+			// A clock that went backwards shouldn't hold updates up.
+			since := t.Sub(st.sentAt)
+			if (since >= 0 && since < info.MaxRate) || !anyPerceptible(st.sent, st.pixels) {
+				continue
+			}
+		}
+		d := l.owner[name]
+		f, ok := frames[d]
+		if !ok {
+			f = Frame{Time: t, Fixtures: map[string][]Pixel{}}
+			frames[d] = f
+		}
+		f.Fixtures[name] = l.forDriver(name, st.pixels)
+		st.sent, st.sentAt = slices.Clone(st.pixels), t
 	}
 	l.apply(frames)
 }
 
-// queue adds px for b's fixture to its driver's frame, unless the change
-// wouldn't show or the driver had an update too recently.
-func (l *Lights) queue(frames map[Driver]Frame, b Binding, st *fixtureState, px Pixel, t time.Time) {
-	info := l.info[b.Fixture]
-	if st.sent != nil {
-		// A clock that went backwards shouldn't hold updates up.
-		since := t.Sub(st.sentAt)
-		if (since >= 0 && since < info.MaxRate) || !perceptible(*st.sent, px) {
-			return
+// forDriver turns a fixture's segments into its driver's pixels: the other
+// way up if it's reversed (not in a preview, which shows them in order),
+// and stretched or squeezed to as many pixels as the driver has.
+func (l *Lights) forDriver(name string, segs []Pixel) []Pixel {
+	src := slices.Clone(segs)
+	if l.cfg.Fixtures[name].Reverse && !l.preview {
+		slices.Reverse(src)
+	}
+	n := max(l.info[name].Pixels, 1)
+	if n == len(src) {
+		return src
+	}
+	out := make([]Pixel, n)
+	for j := range out {
+		out[j] = src[(2*j+1)*len(src)/(2*n)]
+	}
+	return out
+}
+
+// anyPerceptible reports whether any segment would visibly change.
+func anyPerceptible(a, b []Pixel) bool {
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if perceptible(a[i], b[i]) {
+			return true
 		}
 	}
-	pixels := make([]Pixel, max(info.Pixels, 1))
-	for i := range pixels {
-		pixels[i] = px
-	}
-	d := l.owner[b.Fixture]
-	f, ok := frames[d]
-	if !ok {
-		f = Frame{Time: t, Fixtures: map[string][]Pixel{}}
-		frames[d] = f
-	}
-	f.Fixtures[b.Fixture] = pixels
-	st.sent, st.sentAt = &px, t
+	return false
 }
 
 // apply hands each driver its frame.
@@ -359,15 +535,19 @@ func (l *Lights) apply(frames map[Driver]Frame) {
 	}
 }
 
-// pixel is what binding b shows for value v at time t, guardrails and all.
-func (l *Lights) pixel(b Binding, v float64, t time.Time) Pixel {
-	var px Pixel
+// colour is binding b's colour and brightness for value v: its palette's,
+// or its colour at brightness v.
+func (l *Lights) colour(b Binding, v float64) Pixel {
 	if b.Palette != "" {
-		px = l.cfg.Palettes[b.Palette].at(v)
-	} else {
-		c, _ := ParseColor(b.Color) // checked when loaded
-		px = Pixel{Color: c, Brightness: v}
+		return l.cfg.Palettes[b.Palette].at(v)
 	}
+	c, _ := ParseColor(b.Color) // checked when loaded
+	return Pixel{Color: c, Brightness: clamp01(v)}
+}
+
+// pixel is px with the guardrails on: the fixture's brightness cap, and
+// quiet hours at time t.
+func (l *Lights) pixel(b Binding, px Pixel, t time.Time) Pixel {
 	if m := l.cfg.Fixtures[b.Fixture].MaxBrightness; m > 0 {
 		px.Brightness = math.Min(px.Brightness, m)
 	}
@@ -377,27 +557,55 @@ func (l *Lights) pixel(b Binding, v float64, t time.Time) Pixel {
 	return px
 }
 
-// at is the palette's colour and brightness for v, blended between the
-// stops either side of it.
+// at is the palette's colour and brightness for v: blended between the
+// stops either side of it, or, below a threshold (a stop with From), the
+// stop before's.
 func (p Palette) at(v float64) Pixel {
 	if len(p) == 0 {
 		return Pixel{}
 	}
-	if v <= p[0].At {
-		return Pixel{p[0].rgb, p[0].Brightness}
+	if v <= p[0].pos {
+		return Pixel{p[0].rgb, p[0].bright}
 	}
 	for i := 1; i < len(p); i++ {
 		a, b := p[i-1], p[i]
-		if v <= b.At {
-			t := (v - a.At) / (b.At - a.At)
-			return Pixel{
-				Color:      Mix(a.rgb, b.rgb, t),
-				Brightness: a.Brightness + (b.Brightness-a.Brightness)*t,
-			}
+		if v >= b.pos {
+			continue
+		}
+		if b.jump {
+			return Pixel{a.rgb, a.bright}
+		}
+		t := (v - a.pos) / (b.pos - a.pos)
+		return Pixel{
+			Color:      Mix(a.rgb, b.rgb, t),
+			Brightness: a.bright + (b.bright-a.bright)*t,
 		}
 	}
 	last := p[len(p)-1]
-	return Pixel{last.rgb, last.Brightness}
+	return Pixel{last.rgb, last.bright}
+}
+
+// threshold is the highest threshold at or below v, or -Inf.
+func (p Palette) threshold(v float64) float64 {
+	t := math.Inf(-1)
+	for _, s := range p {
+		if s.jump && s.pos <= v {
+			t = s.pos
+		}
+	}
+	return t
+}
+
+// hold is the value to show v as, keeping the colour past a threshold the
+// value has crossed until it falls h below it: held is the threshold
+// being held, kept between calls.
+func (p Palette) hold(v float64, held *float64, h float64) float64 {
+	t := p.threshold(v)
+	if t >= *held || v < *held-h {
+		*held = t
+		return v
+	}
+	return *held
 }
 
 // ease moves from towards to over dt seconds with time constant tau: about

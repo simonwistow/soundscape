@@ -1,0 +1,31 @@
+# The study's Signe split in two: its bottom two segments turn from green
+# to amber to red as errors pass each threshold, and its top one flashes
+# with the forest's birds. Over the Hue Entertainment API, which lights each
+# segment with its own brightness; make an entertainment area holding the
+# lamp in the Hue app first.
+#
+#   soundscape --theme forest --source fastly --output speakers --output lights:lights/study-segments.yaml
+#   soundscape --theme forest --output lights:lights/study-segments.yaml,preview=true   # no hardware
+#
+# A preview with no speakers renders faster than real time, too fast to
+# draw the pulses; add --output speakers to watch them.
+#
+# See LIGHTS.md for the format.
+
+delay: 60ms
+
+fixtures:
+  # A Signe has three segments, from the bottom up.
+  signe: { driver: hue-entertainment, area: "Study Entertainment", light: "Study Hue Lamp", max_brightness: 0.8 }
+
+palettes:
+  errors:
+    - { from: 0.0, color: "#2ecc40", brightness: 0.4 }   # fine
+    - { from: 0.3, color: "#ffb000" }                    # worth a look
+    - { from: 0.6, color: "#ff0000", brightness: 1.0 }   # on fire
+
+bindings:
+  - { fixture: signe, input: trouble, palette: errors, segments: [1, 2], rise: 30s, fall: 3m }
+  - { fixture: signe, sound: birds, mode: pulse, color: "#ffd27f", decay: 300ms, segments: [3] }
+
+quiet: { from: "23:00", to: "07:00", max_brightness: 0.1 }

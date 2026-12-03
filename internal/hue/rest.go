@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -47,7 +48,7 @@ type restDriver struct {
 	targets  map[string]*restTarget // by fixture name
 
 	mu      sync.Mutex
-	pending map[string]lights.Pixel
+	pending map[string][]lights.Pixel
 	wake    chan struct{}
 	done    chan struct{}
 	stopped chan struct{}
@@ -60,6 +61,21 @@ type restTarget struct {
 	light    Light
 	gamut    Gamut
 	interval time.Duration
+	// gradient is the Hue gradient mode to show the pixels in, or "" to
+	// send the light one colour.
+	gradient string
+}
+
+// minGradientPoints is the fewest points a Hue gradient takes.
+const minGradientPoints = 2
+
+// gradientModes are the values of a fixture's gradient option, and the
+// Hue mode each shows: blend fades from each pixel to the next, bands
+// gives each pixel a stretch of its own.
+var gradientModes = map[string]string{
+	"true":  "interpolated_palette",
+	"blend": "interpolated_palette",
+	"bands": "segmented_palette",
 }
 
 func openREST(ctx context.Context, c *Client, specs []lights.FixtureSpec) (*restDriver, error) {
@@ -70,7 +86,7 @@ func openREST(ctx context.Context, c *Client, specs []lights.FixtureSpec) (*rest
 	d := &restDriver{
 		client:  c,
 		targets: map[string]*restTarget{},
-		pending: map[string]lights.Pixel{},
+		pending: map[string][]lights.Pixel{},
 		wake:    make(chan struct{}, 1),
 		done:    make(chan struct{}),
 		stopped: make(chan struct{}),
@@ -95,9 +111,30 @@ func openREST(ctx context.Context, c *Client, specs []lights.FixtureSpec) (*rest
 		if l.Color == nil {
 			gamut = lights.GamutWhite
 		}
-		d.targets[s.Name] = &restTarget{light: l, gamut: l.Gamut(), interval: interval}
+		pixels := 1
+		gradient := ""
+		if v, ok := s.Options["gradient"]; ok && v != "false" {
+			if gradient, ok = gradientModes[v]; !ok {
+				return nil, fmt.Errorf("fixture %s: gradient %q should be blend, bands, true (blend) or false", s.Name, v)
+			}
+		}
+		if gradient != "" {
+			if l.Gradient == nil || l.Gradient.PointsCapable < minGradientPoints {
+				return nil, fmt.Errorf("fixture %s: %q can't show a gradient", s.Name, l.Metadata.Name)
+			}
+			if m := l.Gradient.ModeValues; m != nil && !slices.Contains(m, gradient) {
+				return nil, fmt.Errorf("fixture %s: %q can't show a gradient as %s", s.Name, l.Metadata.Name, s.Options["gradient"])
+			}
+			// As many points as the lights file draws, within what the
+			// light takes.
+			pixels = l.Gradient.PointsCapable
+			if s.Pixels > 0 {
+				pixels = min(max(s.Pixels, minGradientPoints), pixels)
+			}
+		}
+		d.targets[s.Name] = &restTarget{light: l, gamut: l.Gamut(), interval: interval, gradient: gradient}
 		d.fixtures = append(d.fixtures, lights.FixtureInfo{
-			Name: s.Name, Pixels: 1, Gamut: gamut, MaxRate: interval, NativeFade: true,
+			Name: s.Name, Pixels: pixels, Gamut: gamut, MaxRate: interval, NativeFade: true,
 		})
 	}
 	go d.run()
@@ -111,7 +148,7 @@ func (d *restDriver) Apply(_ context.Context, f lights.Frame) error {
 	d.mu.Lock()
 	for name, px := range f.Fixtures {
 		if len(px) > 0 {
-			d.pending[name] = px[0]
+			d.pending[name] = px
 		}
 	}
 	d.mu.Unlock()
@@ -140,7 +177,7 @@ func (d *restDriver) flush() {
 	for {
 		d.mu.Lock()
 		var name string
-		var px lights.Pixel
+		var px []lights.Pixel
 		for n, p := range d.pending {
 			name, px = n, p
 			break
@@ -177,13 +214,18 @@ func (d *restDriver) logError(fixture string, err error) {
 }
 
 // restCommand is the CLIP v2 light update for px, fading over the light's
-// interval.
-func restCommand(px lights.Pixel, t *restTarget) map[string]any {
+// interval: one colour, or a gradient with a point for each pixel. A
+// light has one brightness, so a gradient takes its brightest pixel's.
+func restCommand(px []lights.Pixel, t *restTarget) map[string]any {
 	fade := map[string]any{"duration": t.interval.Milliseconds()}
-	if px.Brightness < 0.005 {
+	bright := 0.0
+	for _, p := range px {
+		bright = math.Max(bright, p.Brightness)
+	}
+	if bright < 0.005 {
 		return map[string]any{"on": map[string]any{"on": false}, "dynamics": fade}
 	}
-	pct := px.Brightness * 100
+	pct := bright * 100
 	if t.light.Dimming != nil {
 		pct = math.Max(pct, t.light.Dimming.MinDimLevel)
 	}
@@ -192,11 +234,23 @@ func restCommand(px lights.Pixel, t *restTarget) map[string]any {
 		"dimming":  map[string]any{"brightness": math.Round(pct*100) / 100},
 		"dynamics": fade,
 	}
-	if t.light.Color != nil {
-		xy := ToXY(px.Color, t.gamut)
-		cmd["color"] = map[string]any{"xy": map[string]any{"x": round4(xy.X), "y": round4(xy.Y)}}
+	switch {
+	case t.light.Color == nil:
+	case t.gradient != "" && len(px) >= minGradientPoints:
+		points := make([]any, len(px))
+		for i, p := range px {
+			points[i] = map[string]any{"color": xyCommand(p, t.gamut)}
+		}
+		cmd["gradient"] = map[string]any{"points": points, "mode": t.gradient}
+	default:
+		cmd["color"] = xyCommand(px[0], t.gamut)
 	}
 	return cmd
+}
+
+func xyCommand(p lights.Pixel, g Gamut) map[string]any {
+	xy := ToXY(p.Color, g)
+	return map[string]any{"xy": map[string]any{"x": round4(xy.X), "y": round4(xy.Y)}}
 }
 
 func round4(v float64) float64 { return math.Round(v*10000) / 10000 }

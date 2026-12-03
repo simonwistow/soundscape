@@ -46,10 +46,13 @@ func newFakeBridge(t *testing.T) *fakeBridge {
 		"light": `[
 			{"id":"L1","owner":{"rid":"D1","rtype":"device"},"metadata":{"name":"Study Hue Lamp"},
 			 "on":{"on":true},"dimming":{"brightness":80,"min_dim_level":0.5},
-			 "color":{"xy":{"x":0.6,"y":0.3},"gamut":{"red":{"x":0.6915,"y":0.3083},"green":{"x":0.17,"y":0.7},"blue":{"x":0.1532,"y":0.0475}},"gamut_type":"C"}},
+			 "color":{"xy":{"x":0.6,"y":0.3},"gamut":{"red":{"x":0.6915,"y":0.3083},"green":{"x":0.17,"y":0.7},"blue":{"x":0.1532,"y":0.0475}},"gamut_type":"C"},
+			 "gradient":{"points_capable":5,"mode_values":["interpolated_palette","segmented_palette"]}},
 			{"id":"L2","owner":{"rid":"D2","rtype":"device"},"metadata":{"name":"Study"},"on":{"on":false},
 			 "dimming":{"brightness":50,"min_dim_level":2}},
-			{"id":"L3","owner":{"rid":"D3","rtype":"device"},"metadata":{"name":"Hall"},"on":{"on":false}}]`,
+			{"id":"L3","owner":{"rid":"D3","rtype":"device"},"metadata":{"name":"Hall"},"on":{"on":false}},
+			{"id":"L4","owner":{"rid":"D4","rtype":"device"},"metadata":{"name":"Strip"},"on":{"on":false},
+			 "color":{"xy":{"x":0.6,"y":0.3}},"gradient":{"points_capable":5,"mode_values":["interpolated_palette"]}}]`,
 		"entertainment": `[{"id":"E1","owner":{"rid":"D1","rtype":"device"}},{"id":"E2","owner":{"rid":"D2","rtype":"device"}}]`,
 		"entertainment_configuration": `[{"id":"` + configID + `","metadata":{"name":"Study Entertainment"},"status":"inactive",
 			"channels":[
@@ -203,8 +206,102 @@ func TestRESTSendsFadingCommands(t *testing.T) {
 	}
 }
 
+// A gradient light shows the fixture's pixels as points along it, at the
+// brightest one's brightness.
+func TestRESTGradient(t *testing.T) {
+	b := newFakeBridge(t)
+	s := spec("signe", map[string]string{"light": "Study Hue Lamp", "gradient": "true"})
+	s.Pixels = 3
+	d, err := openREST(context.Background(), b.client(t), []lights.FixtureSpec{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n := d.Fixtures()[0].Pixels; n != 3 {
+		t.Errorf("pixels = %d, want the lights file's 3", n)
+	}
+	red, _ := lights.ParseColor("#ff0000")
+	blue, _ := lights.ParseColor("#0000ff")
+	_ = d.Apply(context.Background(), lights.Frame{Fixtures: map[string][]lights.Pixel{
+		"signe": {{Color: red, Brightness: 0.2}, {Color: red, Brightness: 0.6}, {Color: blue, Brightness: 0.1}},
+	}})
+	cmd := b.waitPuts(t, 1)[0].Body
+	if _, ok := cmd["color"]; ok {
+		t.Error("a gradient command set one colour too, which would replace the gradient")
+	}
+	if got := cmd["dimming"].(map[string]any)["brightness"]; got != 60.0 {
+		t.Errorf("brightness = %v, want the brightest point's 60", got)
+	}
+	points := cmd["gradient"].(map[string]any)["points"].([]any)
+	if len(points) != 3 {
+		t.Fatalf("points = %v, want 3", points)
+	}
+	x := func(i int) float64 {
+		return points[i].(map[string]any)["color"].(map[string]any)["xy"].(map[string]any)["x"].(float64)
+	}
+	if x(0) < 0.6 || x(2) > 0.2 {
+		t.Errorf("points' x = %v, %v; want red then blue", x(0), x(2))
+	}
+	if got := cmd["gradient"].(map[string]any)["mode"]; got != "interpolated_palette" {
+		t.Errorf("gradient: true sent mode %v, want interpolated_palette (blend)", got)
+	}
+}
+
+// gradient: bands gives each pixel a stretch of its own, and blend fades
+// between them; a mode the light doesn't list is refused.
+func TestRESTGradientModes(t *testing.T) {
+	for opt, want := range map[string]string{"blend": "interpolated_palette", "bands": "segmented_palette"} {
+		b := newFakeBridge(t)
+		d, err := openREST(context.Background(), b.client(t), []lights.FixtureSpec{
+			spec("signe", map[string]string{"light": "L1", "gradient": opt}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		red, _ := lights.ParseColor("#ff0000")
+		_ = d.Apply(context.Background(), lights.Frame{Fixtures: map[string][]lights.Pixel{
+			"signe": {{Color: red, Brightness: 1}, {Color: red, Brightness: 1}},
+		}})
+		if got := b.waitPuts(t, 1)[0].Body["gradient"].(map[string]any)["mode"]; got != want {
+			t.Errorf("gradient: %s sent mode %v, want %s", opt, got, want)
+		}
+		d.Close()
+	}
+	b := newFakeBridge(t)
+	for _, tc := range []struct{ light, opt, want string }{
+		{"L1", "stripes", "should be blend, bands"},
+		{"Strip", "bands", `"Strip" can't show a gradient as bands`},
+	} {
+		_, err := openREST(context.Background(), b.client(t), []lights.FixtureSpec{
+			spec("x", map[string]string{"light": tc.light, "gradient": tc.opt}),
+		})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s with gradient: %s: err = %v, want it to mention %q", tc.light, tc.opt, err, tc.want)
+		}
+	}
+}
+
+func TestRESTGradientNeedsAGradientLight(t *testing.T) {
+	b := newFakeBridge(t)
+	_, err := openREST(context.Background(), b.client(t), []lights.FixtureSpec{
+		spec("bulb", map[string]string{"light": "Study", "gradient": "true"}),
+	})
+	if err == nil || !strings.Contains(err.Error(), "can't show a gradient") {
+		t.Errorf("err = %v", err)
+	}
+	// Without gradient, a gradient light takes one colour, as before.
+	d, err := openREST(context.Background(), b.client(t), []lights.FixtureSpec{spec("signe", map[string]string{"light": "L1"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n := d.Fixtures()[0].Pixels; n != 1 {
+		t.Errorf("pixels = %d without gradient, want 1", n)
+	}
+}
+
 func TestRESTKeepsTheMinimumDimLevel(t *testing.T) {
-	cmd := restCommand(lights.Pixel{Brightness: 0.01}, &restTarget{
+	cmd := restCommand([]lights.Pixel{{Brightness: 0.01}}, &restTarget{
 		light: Light{Dimming: &struct {
 			Brightness  float64 `json:"brightness"`
 			MinDimLevel float64 `json:"min_dim_level"`
