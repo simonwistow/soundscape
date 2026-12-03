@@ -12,8 +12,7 @@ Add `preview=true` to show the lights on the console instead, with no hardware:
 
 Each line shows every fixture's colour, its brightness as a bar in that colour, and the numbers; a
 `*` marks the fixtures that changed. Lights run in real time, except a preview, which can render
-as fast as the other offline outputs. Pulses are drawn in real time, so a preview that renders
-faster doesn't show them; add `--output speakers` to watch them.
+as fast as the other offline outputs, pulses included.
 
 Drivers so far: `console`, `hue` (Philips Hue, for slow ambient changes) and `hue-entertainment`
 (Philips Hue's streaming API, fast enough to flash in time with sounds). LED strips (WLED) and an

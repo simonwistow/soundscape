@@ -69,7 +69,7 @@ func openOutput(s output.Spec, env output.Env) (output.Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := New(cfg, Options{Preview: p, Sounds: env.Names.Sounds})
+	l, err := New(cfg, Options{Preview: p, Sounds: env.Names.Sounds, Clock: env.Clock})
 	if err != nil {
 		return nil, fmt.Errorf("--output %s: %w", s, err)
 	}

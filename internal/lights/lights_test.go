@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/simonwistow/soundscape/internal/clock"
 	"github.com/simonwistow/soundscape/internal/event"
 )
 
@@ -556,5 +557,66 @@ func TestDelayHoldsPulsesBack(t *testing.T) {
 func TestDelayIsChecked(t *testing.T) {
 	if err := loadErr("delay: 10s\n" + pulseYAML); err == nil || !strings.Contains(err.Error(), "delay") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// In a render faster than real time, pulses are drawn on the render's
+// virtual clock, as it reaches each tick, rather than on the wall clock,
+// which barely moves while the render runs.
+func TestPulsesFollowAVirtualClock(t *testing.T) {
+	v := &countingClock{Virtual: clock.NewVirtual(at(0))}
+	l, d := newLights(t, pulseYAML, Options{Clock: v})
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 0.8})
+	v.Advance(at(0).Add(pulseTick))
+	want := 0.8 * math.Exp(-float64(pulseTick)/float64(400*time.Millisecond))
+	if b := d.last(t, "lamp").Brightness; math.Abs(b-want) > 1e-6 {
+		t.Errorf("one tick in, brightness = %v, want %v", b, want)
+	}
+	v.Advance(at(0).Add(3 * time.Second))
+	if b := d.last(t, "lamp").Brightness; b > 0.01 {
+		t.Errorf("3s in, brightness = %v, want it faded out", b)
+	}
+	// Once the lights close, nothing more is drawn, even mid-flash.
+	_ = l.Send(event.Sample{Actor: "birds", Velocity: 1})
+	v.Advance(at(0).Add(3*time.Second + pulseTick))
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n, scheduled := len(d.frames), v.scheduled
+	v.Advance(at(0).Add(time.Minute))
+	if len(d.frames) != n {
+		t.Errorf("after Close, %d more frames were drawn", len(d.frames)-n)
+	}
+	if v.scheduled != scheduled {
+		t.Errorf("after Close, the pulses were scheduled %d more times", v.scheduled-scheduled)
+	}
+}
+
+// countingClock counts the functions scheduled on a virtual clock.
+type countingClock struct {
+	*clock.Virtual
+	scheduled int
+}
+
+func (c *countingClock) AfterFunc(d time.Duration, f func()) {
+	c.scheduled++
+	c.Virtual.AfterFunc(d, f)
+}
+
+// Reloads that stop and restart the pulses within a tick leave one loop
+// drawing them, not two.
+func TestReloadedPulsesKeepOneLoopOnAVirtualClock(t *testing.T) {
+	v := &countingClock{Virtual: clock.NewVirtual(at(0))}
+	l, _ := newLights(t, pulseYAML, Options{Clock: v})
+	if err := l.Reload(load(t, healthYAML)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(load(t, pulseYAML)); err != nil {
+		t.Fatal(err)
+	}
+	before := v.scheduled
+	v.Advance(at(0).Add(10 * pulseTick))
+	if got := v.scheduled - before; got != 10 {
+		t.Errorf("over 10 ticks the pulses were scheduled %d times, want 10", got)
 	}
 }

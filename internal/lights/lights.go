@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simonwistow/soundscape/internal/clock"
 	"github.com/simonwistow/soundscape/internal/event"
 )
 
@@ -36,6 +37,9 @@ type Options struct {
 	// Sounds is each theme sound's input, by sound name, for bindings to
 	// sounds.
 	Sounds map[string]string
+	// Clock is the run's: the wall clock (nil means it too), or a render's
+	// virtual one, which pulses are then drawn on.
+	Clock clock.Clock
 }
 
 // Lights is a lights output: it takes the theme's inputs each tick (see
@@ -54,11 +58,17 @@ type Lights struct {
 	bindings map[string]*bindingState // by bindingKey
 	last     time.Time
 
-	// now is the time pulses are drawn at; time.Now, except in tests.
+	// now is the time pulses are drawn at: the run's clock's.
 	now func() time.Time
+	// virtual is the render's clock, for a run faster than real time,
+	// which pulses are drawn on instead of the wall clock; nil otherwise.
+	virtual clock.Clock
 	// stopPulses ends the pulse loop, when one is running.
 	stopPulses chan struct{}
 	pulsesDone chan struct{}
+	// pulseRun counts the pulse loops started on a virtual clock; a loop
+	// stops when it's no longer the latest, or stopPulses is nil.
+	pulseRun int
 }
 
 // fixtureState is what a fixture shows: every segment, as its bindings
@@ -104,6 +114,11 @@ const (
 func New(cfg Config, opts Options) (*Lights, error) {
 	l := &Lights{cfg: cfg, preview: opts.Preview, sounds: opts.Sounds,
 		fixtures: map[string]*fixtureState{}, bindings: map[string]*bindingState{}, now: time.Now}
+	if c := opts.Clock; c != nil {
+		if _, wall := c.(clock.Real); !wall {
+			l.now, l.virtual = c.Now, c
+		}
+	}
 	if err := l.open(cfg); err != nil {
 		return nil, err
 	}
@@ -325,6 +340,14 @@ func (l *Lights) startPulses() {
 	switch {
 	case want && !running && runPulseLoop:
 		l.stopPulses, l.pulsesDone = make(chan struct{}), make(chan struct{})
+		if l.virtual != nil {
+			// Nothing to wait for on a virtual clock: the render runs
+			// each draw as it reaches its time.
+			close(l.pulsesDone)
+			l.pulseRun++
+			l.virtualPulses(l.pulseRun)
+			return
+		}
 		go l.pulseLoop(l.stopPulses, l.pulsesDone)
 	case !want && running:
 		close(l.stopPulses)
@@ -349,10 +372,28 @@ func (l *Lights) pulseLoop(stop, done chan struct{}) {
 	}
 }
 
+// virtualPulses draws pulses every pulseTick of a render's virtual clock,
+// until the loop it's part of, run, is stopped. The caller holds l.mu.
+func (l *Lights) virtualPulses(run int) {
+	l.virtual.AfterFunc(pulseTick, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if run != l.pulseRun || l.stopPulses == nil {
+			return
+		}
+		l.drawPulsesLocked()
+		l.virtualPulses(run)
+	})
+}
+
 // drawPulses sends every pulse binding's current flash.
 func (l *Lights) drawPulses() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.drawPulsesLocked()
+}
+
+func (l *Lights) drawPulsesLocked() {
 	now := l.now()
 	drawn := map[string]bool{}
 	for _, b := range l.cfg.Bindings {

@@ -7,9 +7,6 @@
 #   soundscape --theme forest --source fastly --output speakers --output lights:lights/study-segments.yaml
 #   soundscape --theme forest --output lights:lights/study-segments.yaml,preview=true   # no hardware
 #
-# A preview with no speakers renders faster than real time, too fast to
-# draw the pulses; add --output speakers to watch them.
-#
 # See LIGHTS.md for the format.
 
 delay: 60ms
