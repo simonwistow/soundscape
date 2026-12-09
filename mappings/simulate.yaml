@@ -3,6 +3,14 @@
 # The simulation cycles slowly between quiet and busy, so every input sweeps
 # its whole range; useful for developing a theme with no data source at all.
 # Its metrics are named and scaled like Fastly's.
+#
+# It also binds the forest's production inputs, so its beds and event
+# sounds can be heard with no data source. threat follows incidents, which
+# the simulation holds on for four minutes in every twenty, from five
+# minutes in. recovering is left unbound: the mood recovers after threat
+# anyway. Each event input takes the top of one simulated metric's cycle,
+# with normalise's min as the threshold, so each sound comes in occasional
+# clusters rather than all the time.
 
 inputs:
   activity:
@@ -24,3 +32,53 @@ inputs:
     metric: all_status_4xx
     smoothing: 1
     normalise: { min: 0, max: 5 }
+
+  # The forest's production sounds and mood.
+  threat:
+    metric: incidents
+    smoothing: 1
+
+  new_issues:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 9, max: 200 }
+
+  unhandled:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 7, max: 100 }
+
+  fatal:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 9.5, max: 500 }
+
+  outages:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 9.5, max: 100 }
+
+  regressions:
+    metric: all_status_4xx
+    smoothing: 1
+    normalise: { min: 3, max: 100 }
+
+  resolutions:
+    metric: all_status_4xx
+    smoothing: 1
+    normalise: { min: 3.2, max: 100 }
+
+  retries:
+    metric: requests
+    smoothing: 1
+    normalise: { min: 8000, max: 100000 }
+
+  cron_failures:
+    metric: hits
+    smoothing: 1
+    normalise: { min: 7000, max: 50000 }
+
+  timeouts:
+    metric: resp_body_bytes
+    smoothing: 1
+    normalise: { min: 60000000, max: 1000000000 }

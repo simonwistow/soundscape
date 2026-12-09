@@ -195,7 +195,8 @@ and `environment=`. Sentry's uptime endpoint is still experimental, so both are 
 failure is logged once, the last value is held, and a value is left out until its first good poll.
 
 The source's metrics are these. `mappings/sentry.yaml` uses `transactions`, `spans`, `errors`
-and `issues_new`; the others are there for your own mappings.
+and `issues_new` for the conventional inputs, and the webhook rates, alerts and monitor levels
+for the forest's [production sounds](#production-sounds).
 
 | Metric | From | Meaning |
 |---|---|---|
@@ -285,7 +286,8 @@ good values.
 
 `mappings/betterstack.yaml` plays monitors up as `activity`, heartbeats up as `flow`, open
 incidents as `trouble` and incidents starting as `quirks`. Its ranges are placeholders. With no
-heartbeats, swap `flow` to `monitors_up`.
+heartbeats, swap `flow` to `monitors_up`. It also binds the forest's
+[production sounds](#production-sounds): outages, resolutions and the mood.
 
 ### Jira
 
@@ -544,11 +546,12 @@ incident at high speed may only start one:
 `--source` can be given more than once, to hear several sources together, such as Sentry's errors
 and Better Stack's incidents. Each source's metrics then reach the mapping prefixed with its kind
 and a dot, so `errors` becomes `sentry.errors` and `incidents_open_acknowledged` becomes
-`betterstack.incidents_open_acknowledged`. No mapping is bundled for several sources, so
-`--mappings` has to name your own, such as `incidents.yaml` written like the example below:
+`betterstack.incidents_open_acknowledged`. Several sources need `--mappings`. One is bundled,
+`mappings/incidents.yaml`, for Sentry and Better Stack together (see
+[Production sounds](#production-sounds)); for anything else, write your own like the example below:
 
     go run ./cmd/soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
-      --mappings ./incidents.yaml
+      --mappings incidents
 
 A mapping input can combine several metrics into one with `metrics:` and `combine: max` or `sum`.
 They're combined before `smoothing` and `normalise`, and a metric a tick lacks counts as 0:
@@ -606,7 +609,8 @@ interoperate:
 The `pentatonic` theme plays a melody on `activity`, a bass line on `flow`, and notes from
 outside its scale on `trouble`.
 
-An input the mapping doesn't provide reads as 0 (with a warning at startup).
+An input the mapping doesn't provide reads as 0 (with a warning at startup, unless the theme
+lists it under `optional_inputs`).
 
 * In a mapping, `smoothing` is a time constant in seconds, and `normalise` maps the raw value
   logarithmically into 0..1.
@@ -653,6 +657,53 @@ them, each with `min_value: 0`, crossfade at equal power. Inputs are clamped to 
 mapping may pass a count of open incidents with no `normalise`. Lights can follow the mood's
 inputs too.
 
+### Production sounds
+
+The forest also plays production signals, as you might hear a wood change around you. Each has
+its own sound, on an input of its own:
+
+| Input | Forest | `sentry.yaml` | `betterstack.yaml` |
+|---|---|---|---|
+| `new_issues` | crows | `issues_new` | – |
+| `unhandled` | grass rustling | `error_events_unhandled` | – |
+| `fatal` | a single raven's croak | `error_events_fatal` | – |
+| `regressions` | magpies chattering | `issues_regressed` | – |
+| `resolutions` | a soft wind chime | `issues_resolved` | `incidents_resolved` |
+| `retries` | a frog's croak, one an attempt | `upstream_attempts` | – |
+| `timeouts` | a creaking branch | `timeouts` | – |
+| `cron_failures` | a tawny owl's hoot | `cron_failures` | – |
+| `outages` | a blackbird's alarm call | `uptime_failures` | `incidents_started` |
+| `threat` | the mood's threat | `alerts_critical`, `uptime_down`, `crons_failing` | `incidents_open_unacknowledged`, `monitors_down` |
+| `recovering` | the mood's recovering | `alerts_warning` | `incidents_open_acknowledged` |
+
+The event inputs are one sound to one event. A mapping passes the rate of events a second, with
+no `smoothing` or `normalise`, and each sound's rate runs from 0 to 1 a second. So the sounds
+come about as often as the events do, at random moments, as a Poisson process gives them; above
+one a second the input clamps, and frogs, say, croak no faster. Most of these need Sentry's
+webhooks (`listen=`); `uptime_down` and `crons_failing` are polled.
+
+The forest's mood follows `threat` and `recovering`, and plays three music beds: one CC0 tune at
+100 bpm, in F major while calm, in F minor under threat, and on its dominant while recovering,
+so the return to calm resolves it. The mood waits 15 seconds before turning to threat, 60 before
+leaving it, and 180 of quiet before calm.
+
+`mappings/incidents.yaml` plays Sentry and Better Stack together. Where both can report one
+thing, such as an outage, it takes the larger of the two in each one-second tick. The sources
+seldom report the same outage in the same second, so an outage both see usually plays twice, once
+for each. To hear it once, bind `outages` to one source's metric:
+
+    soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
+      --mappings incidents --theme forest
+
+These inputs are optional: the forest lists them under `optional_inputs`, so a mapping may leave
+them out. A sound on an unbound input stays silent, and the mood is silent while `threat` is
+unbound. The other bundled mappings (apache, fastly, github, jira, pcap, prometheus, wikipedia)
+bind none of them, so the forest sounds as it always has with them. `mappings/simulate.yaml` binds them all, so
+the beds and every sound can be heard with no data source: the simulation holds an incident open
+for four minutes in every twenty, from five minutes in, and the event sounds come in clusters at
+the tops of its cycles. `soundscape validate` and the startup warning only check a theme's
+required inputs.
+
 ### Built-in themes and mappings
 
 Built with `-tags embed`, the binary carries the bundled themes, their samples and the mappings
@@ -661,7 +712,7 @@ inside it, so it plays with nothing beside it, from any directory:
     go build -tags embed -o soundscape ./cmd/soundscape
     go install -tags embed github.com/simonwistow/soundscape/cmd/soundscape@latest
 
-That adds about 9 MB to it. A name is still looked for on disk first, and only then among the
+That adds about 15 MB to it. A name is still looked for on disk first, and only then among the
 built-in ones, so a copy on disk takes over: run from a checkout, it plays the files you can see
 and edit. A path is always read from disk.
 

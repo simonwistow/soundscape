@@ -28,14 +28,15 @@ for theme in themes/*/theme.yaml; do
   for mapping in mappings/*.yaml; do
     name=$(basename "$mapping" .yaml)
     case $name in
-      apache) source=file:access.log ;;
-      pcap) source=file:capture.pcap ;;
-      *) source=$name ;;
+      apache) set -- --source file:access.log ;;
+      pcap) set -- --source file:capture.pcap ;;
+      incidents) set -- --source sentry --source betterstack ;;
+      *) set -- --source "$name" ;;
     esac
-    "$bin" validate --source "$source" --mappings "$mapping" "$theme"
+    "$bin" validate "$@" --mappings "$mapping" "$theme"
     # The same pair by name, from a directory with no copies on disk.
     if $embedded; then
-      (cd "$builtin" && "$bin" validate --source "$source" --mappings "$name" "$(basename "$(dirname "$theme")")")
+      (cd "$builtin" && "$bin" validate "$@" --mappings "$name" "$(basename "$(dirname "$theme")")")
     fi
   done
 done

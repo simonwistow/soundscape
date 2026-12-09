@@ -20,9 +20,30 @@ changes the underlying recording's character.
 | `rain-light` | [Rain (1).ogg](https://commons.wikimedia.org/wiki/File:Rain_(1).ogg) | ezwa | Public domain |
 | `rain-heavy` | [Thunderstorm after hot summer day 17 minutes 01 of 04.ogg](https://commons.wikimedia.org/wiki/File:Thunderstorm_after_hot_summer_day_17_minutes_01_of_04.ogg) | stephan | Public domain |
 | `thunder` | [Storm thunderbolts.ogg](https://commons.wikimedia.org/wiki/File:Storm_thunderbolts.ogg) | stephan | Public domain |
+| `crows` | [Hooded Crow: Panic Cawing](https://freesound.org/people/Mish7913/sounds/741365/) (Freesound, from its high-quality MP3 preview) | Mish7913 | CC0 |
+| `grass` | [Rustling Grass](https://freesound.org/people/alegemaate/sounds/364712/) (Freesound, from its high-quality MP3 preview) | alegemaate | CC0 |
+| `raven` | [Yellowstone sound library - Common Raven - 001.mp3](https://commons.wikimedia.org/wiki/File:Yellowstone_sound_library_-_Common_Raven_-_001.mp3) | NPS/David Restivo | Public domain (US federal government work) |
+| `magpie` | [Eurasian Magpie Calling](https://freesound.org/people/naturenotesuk/sounds/555096/) (Freesound, from its high-quality MP3 preview) | naturenotesuk | CC0 |
+| `chime` | [wind chimes - single 04.wav](https://freesound.org/people/Anthousai/sounds/398496/) (Freesound, from its high-quality MP3 preview) | Anthousai | CC0 |
+| `frog` | [frog croaking field recording](https://freesound.org/people/Garuda1982/sounds/428536/) (Freesound, from its high-quality MP3 preview) | Garuda1982 | CC0 |
+| `creak` | [A tree is creaking in the patagonian forest of Argentina in a deep creaky sound.](https://freesound.org/people/felix.blume/sounds/140047/) (Freesound, from its high-quality MP3 preview) | felix.blume | CC0 |
+| `owl` | [Tawny owl hooting](https://freesound.org/people/Patrick_Corra/sounds/745208/) (Freesound, from its high-quality MP3 preview) | Patrick Corrà | CC0 |
+| `blackbird-alarm` | [Blackbird (alarm calls)](https://freesound.org/people/claraluzia/sounds/751139/) (Freesound, from its high-quality MP3 preview) | claraluzia | CC0 |
+| `bed-calm`, `bed-threat`, `bed-recovering` | [Music loop variations](https://opengameart.org/content/music-loop-variations) (OpenGameArt, `loops.zip`: `level1-step1.wav`, `level1-step2-evil.wav` and `level1-step2.wav`) | obscure music | CC0 |
 
 The thunder claps were given 4-8 dB of gain into a limiter, to even them out and carry over the
 rain.
+
+The production sounds (crows onwards) were downmixed to mono and resampled to 44.1 kHz with
+macOS's `afconvert`. Each variant is one call, rustle or croak, cut from the recording with short
+fades and brought to a similar loudness. The three raven croaks have a gentle high-pass under
+them, to thin out the hot springs bubbling behind the bird; the magpie phrases come from early in
+its recording, before the cat and the carrion crow.
+
+The three music beds are the left channel of each loop, cut to exactly four bars at 100 BPM
+(423,360 frames), so they repeat on a bar line. Each fades in and out over 3 ms at the loop point
+so it doesn't click, and they are brought to the same loudness, about -20 dBFS RMS, so the
+music sits in front of the rain and river loops.
 
 ## themes/market
 

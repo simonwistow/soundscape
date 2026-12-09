@@ -8,12 +8,11 @@
 # placeholders: record a day with --output telemetry:sentry.jsonl and tune
 # normalise to your own traffic.
 #
-# With listen= and webhooks there are more to bind: issues_regressed,
-# issues_resolved, error_events_fatal, error_events_unhandled,
-# upstream_attempts, timeouts, cron_failures, uptime_failures and
-# uptime_recoveries are rates; alerts_critical and alerts_warning are
-# levels. uptime_down and crons_failing are levels polled without
-# webhooks.
+# The forest's production inputs need listen= and webhooks, apart from
+# uptime_down and crons_failing in threat, which are polled. Each event
+# input is a per-second rate with no smoothing or normalise, so one event
+# plays about one sound. threat and recovering pass counts unscaled: the
+# mood clamps them to 0..1, so one open alert or failing monitor is enough.
 
 inputs:
   activity:
@@ -35,3 +34,51 @@ inputs:
     metric: issues_new
     smoothing: 1
     normalise: { min: 0, max: 0.2 }
+
+  # The forest's production sounds, one per event.
+  new_issues:
+    metric: issues_new
+    smoothing: 1
+
+  unhandled:
+    metric: error_events_unhandled
+    smoothing: 1
+
+  fatal:
+    metric: error_events_fatal
+    smoothing: 1
+
+  regressions:
+    metric: issues_regressed
+    smoothing: 1
+
+  resolutions:
+    metric: issues_resolved
+    smoothing: 1
+
+  retries:
+    metric: upstream_attempts
+    smoothing: 1
+
+  timeouts:
+    metric: timeouts
+    smoothing: 1
+
+  cron_failures:
+    metric: cron_failures
+    smoothing: 1
+
+  outages:
+    metric: uptime_failures
+    smoothing: 1
+
+  # The mood: threat while a critical alert is open or a monitor is down,
+  # recovering while only a warning is.
+  threat:
+    metrics: [alerts_critical, uptime_down, crons_failing]
+    combine: max
+    smoothing: 1
+
+  recovering:
+    metric: alerts_warning
+    smoothing: 1

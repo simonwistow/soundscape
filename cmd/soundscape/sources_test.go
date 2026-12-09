@@ -1,14 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/simonwistow/soundscape/internal/assets"
+	"github.com/simonwistow/soundscape/internal/betterstack"
 	"github.com/simonwistow/soundscape/internal/mapping"
+	"github.com/simonwistow/soundscape/internal/sentry"
 	"github.com/simonwistow/soundscape/internal/source"
+	"github.com/simonwistow/soundscape/internal/theme"
 )
 
 // writeMapping writes a mapping whose one input reads metric, and returns
@@ -161,5 +167,87 @@ func TestValidateSeveralSources(t *testing.T) {
 	writeMapping(t, path, "requests")
 	if err := runValidate([]string{"--source", "simulate", "--source", "file:x.jsonl", "--mappings", path, themePath}); err == nil {
 		t.Error("validate with two sources passed an unprefixed mapping")
+	}
+}
+
+// optionalTheme writes a theme with a required input, activity, and an
+// optional one, fatal, and returns its path.
+func optionalTheme(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "theme.yaml")
+	theme := "name: t\noptional_inputs: [fatal]\nsounds:\n" +
+		"  - name: hum\n    type: continuous\n    input: activity\n    channel: 1\n    controller: 1\n" +
+		"  - name: raven\n    type: continuous\n    input: fatal\n    channel: 1\n    controller: 2\n"
+	if err := os.WriteFile(path, []byte(theme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A mapping may leave a theme's optional inputs unbound, but not its
+// required ones.
+func TestValidateOptionalInputs(t *testing.T) {
+	themePath := optionalTheme(t)
+	path := writeMapping(t, "", "requests")
+	if err := runValidate([]string{"--mappings", path, themePath}); err != nil {
+		t.Errorf("validate with an optional input unbound: %v", err)
+	}
+	m := filepath.Join(t.TempDir(), "m.yaml")
+	if err := os.WriteFile(m, []byte("inputs:\n  fatal:\n    metric: requests\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runValidate([]string{"--mappings", m, themePath}); err == nil {
+		t.Error("validate passed with a required input unbound")
+	}
+}
+
+func TestWarnUnboundNamesOnlyRequiredInputs(t *testing.T) {
+	th, err := theme.Load(assets.Disk{}, optionalTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+
+	warnUnbound(mapping.Mapping{Inputs: map[string]mapping.Input{"activity": {Metric: "x"}}}, th)
+	if buf.Len() != 0 {
+		t.Errorf("warned about an optional input: %s", buf.String())
+	}
+	warnUnbound(mapping.Mapping{Inputs: map[string]mapping.Input{"fatal": {Metric: "x"}}}, th)
+	if got := buf.String(); !strings.Contains(got, "activity") || strings.Contains(got, "fatal") {
+		t.Errorf("warning = %q, want activity and not fatal", got)
+	}
+}
+
+// mappings/incidents.yaml plays sentry and betterstack together, and
+// binds every input the forest has.
+func TestIncidentsMapping(t *testing.T) {
+	repo := os.DirFS(filepath.Join("..", ".."))
+	m, err := mapping.Load(repo, "mappings/incidents.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range mapping.Validate(m) {
+		t.Errorf("incidents.yaml: %v", e)
+	}
+	for _, e := range mapping.CheckSources(m, []string{"sentry", "betterstack"}) {
+		t.Errorf("incidents.yaml: %v", e)
+	}
+	emits := map[string][]string{"sentry": sentry.Metrics, "betterstack": betterstack.Metrics}
+	for name, in := range m.Inputs {
+		for _, metric := range in.MetricNames() {
+			kind, bare, _ := strings.Cut(metric, ".")
+			if !slices.Contains(emits[kind], bare) {
+				t.Errorf("%s binds %s, which the %s source doesn't emit", name, metric, kind)
+			}
+		}
+	}
+	forest, err := theme.Load(repo, "themes/forest/theme.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing := mapping.Unbound(m, theme.Inputs(forest)); len(missing) > 0 {
+		t.Errorf("incidents.yaml leaves the forest's %v unbound", missing)
 	}
 }

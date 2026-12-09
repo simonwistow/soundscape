@@ -1,0 +1,94 @@
+# Sentry and Better Stack together -> theme inputs, for the forest's
+# production sounds and mood.
+#
+# Play with both sources and this mapping:
+#
+#   soundscape --source sentry:ORG,listen=:8787 --source betterstack,listen=:8788 \
+#     --mappings incidents --theme forest
+#
+# Each source reads its own token (SENTRY_AUTH_TOKEN, BETTERSTACK_API_TOKEN)
+# and webhook secret; see README.md. Metrics carry their source's kind as a
+# prefix. The ambience comes from Sentry's traffic, as in sentry.yaml. The
+# event inputs are per-second rates with no smoothing or normalise, so one
+# event plays about one sound. Where both sources can report the same thing,
+# such as an outage, the inputs take the larger of the two in each tick.
+# The two seldom report it in the same second, so one outage seen by both
+# usually plays once for each. threat and recovering pass counts unscaled;
+# the mood clamps them to 0..1.
+
+inputs:
+  activity:
+    metric: sentry.transactions
+    smoothing: 8
+    normalise: { min: 0, max: 50 }
+
+  flow:
+    metric: sentry.spans
+    smoothing: 20
+    normalise: { min: 0, max: 500 }
+
+  trouble:
+    metric: sentry.errors
+    smoothing: 10
+    normalise: { min: 0, max: 1 }
+
+  quirks:
+    metric: sentry.issues_new
+    smoothing: 1
+    normalise: { min: 0, max: 0.2 }
+
+  # The forest's production sounds, one per event.
+  new_issues:
+    metric: sentry.issues_new
+    smoothing: 1
+
+  unhandled:
+    metric: sentry.error_events_unhandled
+    smoothing: 1
+
+  fatal:
+    metric: sentry.error_events_fatal
+    smoothing: 1
+
+  regressions:
+    metric: sentry.issues_regressed
+    smoothing: 1
+
+  resolutions:
+    metrics: [sentry.issues_resolved, betterstack.incidents_resolved]
+    combine: max
+    smoothing: 1
+
+  retries:
+    metric: sentry.upstream_attempts
+    smoothing: 1
+
+  timeouts:
+    metric: sentry.timeouts
+    smoothing: 1
+
+  cron_failures:
+    metric: sentry.cron_failures
+    smoothing: 1
+
+  outages:
+    metrics: [sentry.uptime_failures, betterstack.incidents_started]
+    combine: max
+    smoothing: 1
+
+  # The mood: threat while anything critical is open or down, recovering
+  # while only warnings and acknowledged incidents are.
+  threat:
+    metrics:
+      - sentry.alerts_critical
+      - sentry.uptime_down
+      - sentry.crons_failing
+      - betterstack.incidents_open_unacknowledged
+      - betterstack.monitors_down
+    combine: max
+    smoothing: 1
+
+  recovering:
+    metrics: [sentry.alerts_warning, betterstack.incidents_open_acknowledged]
+    combine: max
+    smoothing: 1

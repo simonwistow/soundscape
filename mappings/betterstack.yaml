@@ -21,6 +21,11 @@
 #
 # The ranges are placeholders, so tune normalise to your own account. With no
 # heartbeats, swap flow to monitors_up.
+#
+# The forest's production inputs: outages and resolutions are incident
+# rates with no smoothing or normalise, so one incident plays about one
+# sound. threat and recovering pass counts unscaled; the mood clamps them
+# to 0..1, so one unacknowledged incident or down monitor is enough.
 
 inputs:
   activity:
@@ -42,3 +47,23 @@ inputs:
     metric: incidents_started
     smoothing: 1
     normalise: { min: 0, max: 1 }
+
+  # The forest's production sounds, one per incident.
+  outages:
+    metric: incidents_started
+    smoothing: 1
+
+  resolutions:
+    metric: incidents_resolved
+    smoothing: 1
+
+  # The mood: threat while an incident is unacknowledged or a monitor is
+  # down, recovering while incidents are acknowledged.
+  threat:
+    metrics: [incidents_open_unacknowledged, monitors_down]
+    combine: max
+    smoothing: 1
+
+  recovering:
+    metric: incidents_open_acknowledged
+    smoothing: 1

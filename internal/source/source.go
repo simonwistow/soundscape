@@ -40,7 +40,8 @@ type Ender interface {
 
 // Simulation generates deterministic synthetic telemetry on a deliberately
 // slow quiet -> busy -> quiet cycle, so a theme can be developed without
-// any real data source. Its metric names and scales match Fastly's;
+// any real data source. Its metric names and scales match Fastly's,
+// apart from incidents, a slow on-off level for a mood's threat;
 // mappings/simulate.yaml binds them to theme inputs.
 type Simulation struct {
 	t    float64
@@ -81,6 +82,13 @@ func (s *Simulation) metrics() map[string]float64 {
 	bandwidth := requests * (1000 + 8000*(1+math.Sin(t*0.7))/2)
 	errors := 1.0 + 10.0*(1+math.Sin(t*1.7))/2
 	status4xx := 4.0 * math.Max(0, math.Sin(t*0.45))
+	// An incident is open for four minutes in every twenty, from five
+	// minutes in: long enough apart for a theme's mood to turn to threat
+	// and settle back to calm.
+	incidents := 0.0
+	if cycle := math.Mod(t, 144); cycle >= 36 && cycle < 64.8 {
+		incidents = 1
+	}
 
 	return map[string]float64{
 		"requests":        requests,
@@ -88,5 +96,6 @@ func (s *Simulation) metrics() map[string]float64 {
 		"errors":          errors,
 		"hits":            requests * 0.85,
 		"all_status_4xx":  status4xx,
+		"incidents":       incidents,
 	}
 }

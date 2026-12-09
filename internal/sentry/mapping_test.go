@@ -25,8 +25,35 @@ func TestMappingLoadsAndValidates(t *testing.T) {
 		t.Errorf("sentry.yaml binds %d inputs, want some", len(m.Inputs))
 	}
 	for name, in := range m.Inputs {
-		if !slices.Contains(Metrics, in.Metric) {
-			t.Errorf("input %s binds metric %q, want one of %v", name, in.Metric, Metrics)
+		if len(in.MetricNames()) == 0 {
+			t.Errorf("input %s binds no metric", name)
+		}
+		for _, metric := range in.MetricNames() {
+			if !slices.Contains(Metrics, metric) {
+				t.Errorf("input %s binds metric %q, want one of %v", name, metric, Metrics)
+			}
+		}
+	}
+}
+
+// The mapping binds the forest's production inputs one event to one
+// sound: no smoothing and no normalise, so a rate of events a second is
+// the sound's rate, and any count of open alerts turns the mood.
+func TestMappingBindsForestInputs(t *testing.T) {
+	m, err := mapping.Load(os.DirFS("../.."), "mappings/sentry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"new_issues", "unhandled", "fatal", "regressions", "resolutions", "retries",
+		"timeouts", "cron_failures", "outages", "threat", "recovering",
+	} {
+		in, ok := m.Inputs[name]
+		switch {
+		case !ok:
+			t.Errorf("sentry.yaml doesn't bind %s", name)
+		case in.Smoothing > 1 || in.Normalise != nil:
+			t.Errorf("%s has smoothing %v and normalise %v, want neither", name, in.Smoothing, in.Normalise)
 		}
 	}
 }

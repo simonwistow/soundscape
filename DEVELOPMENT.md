@@ -32,7 +32,10 @@ Conditioning lives in the mapping rather than the theme because the right scale 
 the data: Wikipedia's ~20 edits/s and a CDN's 5000 req/s can't share a `normalise` range, but the
 same forest should work for both. Input names are free-form; the conventional set (`activity`,
 `flow`, `trouble`, `quirks`) is documented in the README so bundled themes and mappings mix and
-match. `theme.Load` decodes strictly, so a misspelt key (or an old-format theme with
+match. A theme's `optional_inputs` lists inputs a mapping may leave out, such as the forest's
+production inputs, which only some sources provide. `theme.Required` gives the rest, and only those
+are checked by `soundscape validate` and warned about at startup. An unbound optional input reads as
+0, so its sounds need a minimum of 0 to stay silent. `theme.Load` decodes strictly, so a misspelt key (or an old-format theme with
 `sources:`/`metric:`) is an error rather than silently ignored.
 
 ## Event semantics
@@ -88,7 +91,10 @@ isn't; the weights are kept summing to 1. The mood provides `mood_calm`, `mood_t
 `mood_recovering` as the square roots of the weights. The sample player's gain is linear, so
 beds on them crossfade at equal power. Mid-fade each reads about 0.71, which matters to a lights
 palette on them. Every change of state is logged. A reload keeps the state, with the new
-settings, unless the mood is gone. `theme.Inputs` lists `threat` and `recovering`, not the
+settings, unless the mood is gone. While the threat input is missing from a tick, as under a
+mapping that doesn't bind it, the mood is silent: all three inputs are 0, and its state and timers
+wait. The Conditioner provides every input its mapping binds on every tick, so this lasts as long as
+the mapping. When threat appears, the mood fades in over `crossfade`. `theme.Inputs` lists `threat` and `recovering`, not the
 mood's own inputs, and a mood can't follow weather. See `internal/theme/mood.go`.
 
 Randomness is seeded via `theme.NewEngineWithSeed`; `theme.NewEngine` seeds from the current time

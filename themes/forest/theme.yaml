@@ -9,6 +9,22 @@ name: forest-glade
 #   quirks   -> a woodpecker
 #   trouble  -> a storm: rain, and thunder at its height
 #
+# It also has sounds for production signals, on optional inputs that only
+# some mappings bind (sentry, betterstack, incidents and simulate). A
+# mapping may leave an optional input out, and its sounds then stay silent.
+# Each is one sound per event: bind a per-second rate with no normalise,
+# and a sound with rate 0..1 plays about as often as the events happen.
+#   new_issues -> crows
+#   unhandled  -> grass rustling
+#   fatal      -> a single raven's croak
+#   regressions -> magpies chattering
+#   resolutions -> a soft wind chime
+#   retries     -> a frog's croak, one an attempt, up to one a second
+#   timeouts      -> a creaking branch
+#   cron_failures -> a tawny owl's hoot
+#   outages       -> a blackbird's alarm call
+#   threat, recovering -> the mood's music beds (see mood, below)
+#
 # type: probabilistic
 #   rate is an expected number of events per second (a Poisson process),
 #   not a per-tick probability - a tick can produce zero, one, or several.
@@ -45,23 +61,36 @@ name: forest-glade
 #
 # sample_group paths are relative to this file.
 #
-# A mood (not used here yet) sets music for how things are going: calm,
-# threat or recovering. Threat must stay on for confirm seconds before the
-# mood turns to threat, and off for hold seconds before it leaves. After
-# that, recovering turns calm after settle seconds with both inputs off.
-# Inputs are on at or above threshold, after clamping to 0..1. The mood
-# provides mood_calm, mood_threat and mood_recovering, which fade over
-# crossfade seconds; three sample_loop beds on them crossfade at equal
-# power. Every setting is explicit.
-#
-# mood:
-#   threat: threat
-#   recovering: recovering
-#   threshold: 0.5
-#   confirm: 15
-#   hold: 60
-#   settle: 180
-#   crossfade: 8
+# A mood sets music for how things are going: calm, threat or recovering.
+# Threat must stay on for confirm seconds before the mood turns to threat,
+# and off for hold seconds before it leaves. After that, recovering turns
+# calm after settle seconds with both inputs off. Inputs are on at or above
+# threshold, after clamping to 0..1. The mood provides mood_calm,
+# mood_threat and mood_recovering, which fade over crossfade seconds; the
+# three sample_loop beds below crossfade on them at equal power. Every
+# setting is explicit. threat and recovering are optional: under a mapping
+# that doesn't bind threat, the mood and its beds are silent.
+mood:
+  threat: threat
+  recovering: recovering
+  threshold: 0.5
+  confirm: 15
+  hold: 60
+  settle: 180
+  crossfade: 8
+
+optional_inputs:
+  - new_issues
+  - unhandled
+  - fatal
+  - regressions
+  - resolutions
+  - retries
+  - timeouts
+  - cron_failures
+  - outages
+  - threat
+  - recovering
 
 # Weather makes an input of its own from one of the mapping's, with a slow
 # life of its own: it rises towards its input's level with a time constant
@@ -205,3 +234,185 @@ sounds:
     pitch_jitter:
       min: 0.85
       max: 1.05
+
+  # Production signals, one sound per event, on optional inputs.
+  - name: crows
+    type: probabilistic
+    output: sample
+    spread: true
+    input: new_issues
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.6
+      max: 0.85
+    duration_ms: 900
+    sample_group: samples/crows
+    pitch_jitter:
+      min: 0.92
+      max: 1.08
+
+  - name: grass
+    type: probabilistic
+    output: sample
+    spread: true
+    input: unhandled
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.5
+      max: 0.8
+    duration_ms: 2000
+    sample_group: samples/grass
+    pitch_jitter:
+      min: 0.9
+      max: 1.1
+
+  - name: raven
+    type: probabilistic
+    output: sample
+    spread: true
+    input: fatal
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.75
+      max: 0.95
+    duration_ms: 800
+    sample_group: samples/raven
+    pitch_jitter:
+      min: 0.95
+      max: 1.03
+
+  - name: magpies
+    type: probabilistic
+    output: sample
+    spread: true
+    input: regressions
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.6
+      max: 0.85
+    duration_ms: 1100
+    sample_group: samples/magpie
+    pitch_jitter:
+      min: 0.95
+      max: 1.08
+
+  - name: chime
+    type: probabilistic
+    output: sample
+    spread: true
+    input: resolutions
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.5
+      max: 0.75
+    duration_ms: 3500
+    sample_group: samples/chime
+    pitch_jitter:
+      min: 0.89
+      max: 1.12
+
+  # The rate is capped at one croak a second: a busier input clamps to 1.
+  - name: frogs
+    type: probabilistic
+    output: sample
+    spread: true
+    input: retries
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.5
+      max: 0.8
+    duration_ms: 600
+    sample_group: samples/frog
+    pitch_jitter:
+      min: 0.9
+      max: 1.1
+
+  - name: creaking-branch
+    type: probabilistic
+    output: sample
+    spread: true
+    input: timeouts
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.6
+      max: 0.85
+    duration_ms: 2300
+    sample_group: samples/creak
+    pitch_jitter:
+      min: 0.9
+      max: 1.05
+
+  - name: tawny-owl
+    type: probabilistic
+    output: sample
+    spread: true
+    input: cron_failures
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.65
+      max: 0.9
+    duration_ms: 2000
+    sample_group: samples/owl
+    pitch_jitter:
+      min: 0.97
+      max: 1.03
+
+  - name: blackbird-alarm
+    type: probabilistic
+    output: sample
+    spread: true
+    input: outages
+    rate:
+      min: 0
+      max: 1
+    velocity:
+      min: 0.7
+      max: 0.95
+    duration_ms: 2100
+    sample_group: samples/blackbird-alarm
+    pitch_jitter:
+      min: 0.97
+      max: 1.05
+
+  # The mood's music beds: one tune at 100 bpm, in F major while calm, F
+  # minor under threat, and on its dominant, C, while recovering, so calm
+  # returning resolves it. Each loop is four bars.
+  - name: bed-calm
+    type: continuous
+    output: sample_loop
+    input: mood_calm
+    sample_group: samples/bed-calm
+    min_value: 0
+    max_value: 1
+
+  - name: bed-threat
+    type: continuous
+    output: sample_loop
+    input: mood_threat
+    sample_group: samples/bed-threat
+    min_value: 0
+    max_value: 1
+
+  - name: bed-recovering
+    type: continuous
+    output: sample_loop
+    input: mood_recovering
+    sample_group: samples/bed-recovering
+    min_value: 0
+    max_value: 1
