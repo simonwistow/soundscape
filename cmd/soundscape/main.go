@@ -32,9 +32,8 @@ const sampleRate = 44100
 
 func main() {
 	var (
-		sourceFlag   = flag.String("source", "", "where the telemetry comes from (default "+defaultSourceHelp()+"):"+source.Help())
-		mappingsFlag = flag.String("mappings", "", "mapping from the source's metrics to the theme's inputs: a name (mappings/NAME.yaml if there is one, else the built-in one) or a path (default: the one named after the source, e.g. wikipedia for --source wikipedia:wikis=enwiki)")
-		token        = flag.String("token", "", "API token for the source; each source falls back to its own variable, e.g. FASTLY_API_TOKEN or SENTRY_AUTH_TOKEN")
+		mappingsFlag = flag.String("mappings", "", "mapping from the source's metrics to the theme's inputs: a name (mappings/NAME.yaml if there is one, else the built-in one) or a path (default: the one named after the source, e.g. wikipedia for --source wikipedia:wikis=enwiki; several sources need one)")
+		token        = flag.String("token", "", "API token for the source; each source falls back to its own variable, e.g. FASTLY_API_TOKEN or SENTRY_AUTH_TOKEN. Not for several sources")
 
 		themeFlag = flag.String("theme", "forest", "the theme: a name (themes/NAME/ if there is one, else the built-in one; see soundscape themes) or a path to a theme.yaml or its directory")
 		soundFont = flag.String("soundfont", "", "optional SF2 SoundFont, to play note and cc sounds through the speakers and into recordings")
@@ -43,7 +42,8 @@ func main() {
 		watch     = flag.Bool("watch", true, "reload the theme and mapping files automatically when they change")
 		duration  = flag.Duration("duration", 0, "stop after this much soundscape (e.g. 10m; 0 = run until stopped, or a recording ends). With a source that can be replayed (simulate, file) and only offline outputs (file, midi-file, console), it renders as fast as it can instead of in real time")
 	)
-	var outputs stringList
+	var sources, outputs stringList
+	flag.Var(&sources, "source", "where the telemetry comes from (default "+defaultSourceHelp()+"); repeat for several, whose metrics the mapping reads as NAME.metric:"+source.Help())
 	flag.Var(&outputs, "output", "where the soundscape goes; repeat for several:"+output.Help())
 	flag.Usage = usage
 
@@ -69,17 +69,20 @@ func main() {
 		log.Fatal(err)
 	}
 
-	srcSpec, mappingFile, err := pickSource(*sourceFlag, *mappingsFlag)
+	named, mappingFile, err := pickSources(sources, *mappingsFlag)
 	if err != nil {
 		log.Fatal(err)
 	}
-	m, err := loadMapping(mappingFile, srcSpec.Kind)
+	if err := checkToken(*token, len(named)); err != nil {
+		log.Fatal(err)
+	}
+	m, err := loadMapping(mappingFile, named)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("source: %s, mapping: %s", srcSpec, mappingFile)
+	log.Printf("%s, mapping: %s", describeSources(named), mappingFile)
 
-	src, err := source.Open(srcSpec, source.Env{Queries: m.Queries(), Token: *token, Verbose: *verbose})
+	src, err := openSources(named, source.Env{Queries: m.Queries(), Token: *token, Verbose: *verbose})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -103,6 +106,9 @@ func main() {
 	ender, _ := src.(source.Ender)
 	ends := *duration > 0 || (ender != nil && ender.Ends())
 	fast := ends && steppable && output.Offline(specs)
+	if len(named) > 1 && ends && output.Offline(specs) {
+		log.Printf("several sources run in real time; to render faster, record them with --output telemetry:PATH.jsonl and replay that with --source file:PATH.jsonl")
+	}
 	var clk clock.Clock = clock.Real{}
 	var virtual *clock.Virtual
 	if fast {
@@ -156,7 +162,7 @@ func main() {
 	// Built-in files can't change; a copy on disk can.
 	if *watch {
 		r := &reloader{
-			themeFile: themeFile, mappingFile: mappingFile, sourceKind: srcSpec.Kind,
+			themeFile: themeFile, mappingFile: mappingFile, sources: named,
 			engine: engine, conditioner: conditioner, player: outs.player,
 			rebind: outs.rebind, theme: th, mapping: m,
 		}
@@ -266,39 +272,86 @@ func defaultSourceHelp() string {
 	return "simulate"
 }
 
-// pickSource works out the source and the mapping file: --source, else
-// defaultSource; and --mappings, else
-// the mapping named after the source. A recording's metrics could be
-// anyone's, so a file source needs --mappings, unless it's an access log
-// or a packet capture, whose metrics soundscape names.
-func pickSource(sourceFlag, mappingsFlag string) (source.Spec, assets.File, error) {
-	if sourceFlag == "" {
-		sourceFlag = defaultSource(os.Getenv("FASTLY_SERVICE_ID"))
+// pickSources works out the sources and the mapping file: --source,
+// else defaultSource; and --mappings, else the mapping named after the
+// source. A recording's metrics could be anyone's, so a file source needs
+// --mappings, unless it's an access log or a packet capture, whose
+// metrics soundscape names. Several sources need --mappings too, and
+// can't include one that runs queries, since their metrics are merged.
+func pickSources(values []string, mappingsFlag string) ([]source.Named, assets.File, error) {
+	if len(values) == 0 {
+		values = []string{defaultSource(os.Getenv("FASTLY_SERVICE_ID"))}
 	}
-	spec, err := source.ParseSpec(sourceFlag)
+	named, err := source.ParseSpecs(values)
 	if err != nil {
-		return source.Spec{}, assets.File{}, err
+		return nil, assets.File{}, err
+	}
+	if len(named) > 1 {
+		for _, n := range named {
+			if k, _ := source.Lookup(n.Spec.Kind); k.Reads == source.Queries {
+				return nil, assets.File{}, fmt.Errorf("the %s source runs queries, so it can't be run with other sources", n.Spec.Kind)
+			}
+		}
+		if mappingsFlag == "" {
+			return nil, assets.File{}, errors.New("with several sources, name the mapping with --mappings, e.g. --mappings mine.yaml")
+		}
 	}
 	if mappingsFlag == "" {
-		if mappingsFlag, err = source.MappingFor(spec); err != nil {
-			return source.Spec{}, assets.File{}, err
+		if mappingsFlag, err = source.MappingFor(named[0].Spec); err != nil {
+			return nil, assets.File{}, err
 		}
 	}
 	f, err := assets.Mapping(mappingsFlag)
-	return spec, f, err
+	return named, f, err
+}
+
+// checkToken refuses --token with several sources, which couldn't all
+// use it.
+func checkToken(token string, sources int) error {
+	if token != "" && sources > 1 {
+		return errors.New("--token is for a single source; with several, each reads its own variable (SENTRY_AUTH_TOKEN, BETTERSTACK_API_TOKEN, ...)")
+	}
+	return nil
+}
+
+// describeSources writes the sources for the log: the spec of one, or
+// each one's name and spec.
+func describeSources(named []source.Named) string {
+	if len(named) == 1 {
+		return "source: " + named[0].Spec.String()
+	}
+	parts := make([]string, len(named))
+	for i, n := range named {
+		parts[i] = fmt.Sprintf("%s (%s)", n.Name, n.Spec)
+	}
+	return "sources: " + strings.Join(parts, ", ")
+}
+
+// openSources opens every source; several run as one, their metrics
+// prefixed with their names.
+func openSources(named []source.Named, env source.Env) (source.Source, error) {
+	if len(named) == 1 {
+		return source.Open(named[0].Spec, env)
+	}
+	parts := make([]source.Part, len(named))
+	for i, n := range named {
+		src, err := source.Open(n.Spec, env)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", n.Name, err)
+		}
+		parts[i] = source.Part{Name: n.Name, Source: src}
+	}
+	return source.Merge(parts), nil
 }
 
 // loadMapping loads a mapping file and checks it, and that it suits the
-// kind of source it'll be used with ("" to skip that).
-func loadMapping(f assets.File, sourceKind string) (mapping.Mapping, error) {
+// sources it'll be used with (none to skip that).
+func loadMapping(f assets.File, sources []source.Named) (mapping.Mapping, error) {
 	m, err := mapping.Load(f.FS, f.Path)
 	if err != nil {
 		return mapping.Mapping{}, fmt.Errorf("mapping: %w", err)
 	}
-	issues := mapping.Validate(m)
-	if k, ok := source.Lookup(sourceKind); ok {
-		issues = append(issues, mapping.CheckSource(m, k)...)
-	}
+	issues := append(mapping.Validate(m), checkMappingSources(m, sources)...)
 	if len(issues) > 0 {
 		msgs := make([]string, len(issues))
 		for i, issue := range issues {
@@ -307,6 +360,24 @@ func loadMapping(f assets.File, sourceKind string) (mapping.Mapping, error) {
 		return mapping.Mapping{}, fmt.Errorf("mapping %s:\n  - %s", f, strings.Join(msgs, "\n  - "))
 	}
 	return m, nil
+}
+
+// checkMappingSources checks that a mapping suits its sources: the kind
+// of one, or the names that prefix several's metrics.
+func checkMappingSources(m mapping.Mapping, sources []source.Named) []error {
+	switch {
+	case len(sources) == 1:
+		if k, ok := source.Lookup(sources[0].Spec.Kind); ok {
+			return mapping.CheckSource(m, k)
+		}
+	case len(sources) > 1:
+		names := make([]string, len(sources))
+		for i, n := range sources {
+			names[i] = n.Name
+		}
+		return mapping.CheckSources(m, names)
+	}
+	return nil
 }
 
 // warnUnbound logs theme inputs the mapping doesn't provide. They aren't
@@ -577,7 +648,7 @@ func watchFile(path string, apply func() error) {
 // current pair so each side can be checked against the other.
 type reloader struct {
 	themeFile, mappingFile assets.File
-	sourceKind             string
+	sources                []source.Named
 
 	engine      *theme.Engine
 	conditioner *mapping.Conditioner
@@ -618,7 +689,7 @@ func (r *reloader) reloadTheme() error {
 }
 
 func (r *reloader) reloadMapping() error {
-	m, err := loadMapping(r.mappingFile, r.sourceKind)
+	m, err := loadMapping(r.mappingFile, r.sources)
 	if err != nil {
 		return fmt.Errorf("%v\n(keeping previous mapping)", err)
 	}
@@ -627,8 +698,11 @@ func (r *reloader) reloadMapping() error {
 	defer r.mu.Unlock()
 	// A source that runs queries was opened with the old ones, so only
 	// conditioning can change live.
-	if k, _ := source.Lookup(r.sourceKind); k.Reads == source.Queries && !sameQueries(m, r.mapping) {
-		return fmt.Errorf("the %s source's queries changed; restart to apply them (keeping previous mapping)", r.sourceKind)
+	if len(r.sources) == 1 {
+		kind := r.sources[0].Spec.Kind
+		if k, _ := source.Lookup(kind); k.Reads == source.Queries && !sameQueries(m, r.mapping) {
+			return fmt.Errorf("the %s source's queries changed; restart to apply them (keeping previous mapping)", kind)
+		}
 	}
 	warnUnbound(m, r.theme)
 	r.rebindOutputs(r.theme, m)

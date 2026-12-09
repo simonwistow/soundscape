@@ -99,11 +99,12 @@ func TestMappingReloadKeepsQueries(t *testing.T) {
 	} {
 		write(tc.field, "before")
 		f := assets.File{FS: assets.Disk{}, Path: path}
-		m, err := loadMapping(f, tc.kind)
+		sources := []source.Named{{Name: tc.kind, Spec: source.Spec{Kind: tc.kind}}}
+		m, err := loadMapping(f, sources)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := &reloader{mappingFile: f, sourceKind: tc.kind, conditioner: mapping.NewConditioner(m), mapping: m}
+		r := &reloader{mappingFile: f, sources: sources, conditioner: mapping.NewConditioner(m), mapping: m}
 		write(tc.field, "after")
 		err = r.reloadMapping()
 		if gotErr := err != nil && strings.Contains(err.Error(), "restart"); gotErr != tc.wantErr {
@@ -120,5 +121,18 @@ func TestDefaultSource(t *testing.T) {
 	}
 	if got := defaultSource(""); got != "simulate" {
 		t.Errorf("defaultSource(\"\") = %q, want simulate", got)
+	}
+}
+
+// sentry's organisation is optional, so name= mustn't be taken for it.
+func TestNamedSourceKeepsTarget(t *testing.T) {
+	for in, org := range map[string]string{"sentry:name=prod": "", "sentry:acme,name=prod": "acme"} {
+		named, err := source.ParseSpecs([]string{in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := named[0]; got.Name != "prod" || got.Spec.Target != org || len(got.Spec.Options) != 0 {
+			t.Errorf("ParseSpecs(%s) = %+v, want name prod and org %q", in, got, org)
+		}
 	}
 }

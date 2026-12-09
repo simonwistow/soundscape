@@ -88,3 +88,46 @@ func TestHelp(t *testing.T) {
 		}
 	}
 }
+
+// Options every kind takes count as options, not targets, even for a kind
+// whose target is optional.
+func TestCommonOptions(t *testing.T) {
+	common := Set{Flag: "--thing", Noun: "thing", Common: []string{"name"}, CommonHelp: "names it", Kinds: []Kind{
+		{Name: "a", Options: []string{"x"}, Help: "options"},
+		{Name: "b", Help: "no options"},
+		{Name: "c", Target: "URL", OptionalTarget: true, Help: "an optional target"},
+	}}
+	for _, tc := range []struct {
+		in   string
+		want Spec
+	}{
+		{"a:x=1,name=p", Spec{Kind: "a", Options: map[string]string{"x": "1", "name": "p"}}},
+		{"b:name=q", Spec{Kind: "b", Options: map[string]string{"name": "q"}}},
+		{"c:name=r", Spec{Kind: "c", Options: map[string]string{"name": "r"}}},
+		{"c:http://h,name=r", Spec{Kind: "c", Target: "http://h", Options: map[string]string{"name": "r"}}},
+	} {
+		got, err := common.Parse(tc.in)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", tc.in, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Parse(%q) = %+v, want %+v", tc.in, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"a:y=1", `unknown option "y" for a (want x, name)`},
+		{"b:y=1", `unknown option "y" for b (want name)`},
+	} {
+		if _, err := common.Parse(tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Parse(%q) error = %v, want it to mention %q", tc.in, err, tc.want)
+		}
+	}
+	help := common.Help()
+	if n := strings.Count(help, "name="); n != 1 {
+		t.Errorf("Help() mentions name= %d times, want once:\n%s", n, help)
+	}
+	if !strings.Contains(help, "names it") {
+		t.Errorf("Help() lacks the common options' help:\n%s", help)
+	}
+}

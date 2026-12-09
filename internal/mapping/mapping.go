@@ -12,6 +12,14 @@
 //	    smoothing: 8
 //	    normalise: { min: 1, max: 5000 }
 //
+// An input can combine several metrics into one, by their max or their
+// sum, before smoothing and normalising; a metric missing from a tick
+// reads as 0.
+//
+//	threat:
+//	  metrics: [sentry.alerts_critical, betterstack.monitors_down]
+//	  combine: max
+//
 // For the prometheus source an input gives a PromQL `query` instead of a
 // `metric`.
 package mapping
@@ -22,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,10 +47,12 @@ type Mapping struct {
 }
 
 type Input struct {
-	Metric    string  `yaml:"metric"`
-	Query     string  `yaml:"query"`
-	Smoothing float64 `yaml:"smoothing"`
-	Normalise *Range  `yaml:"normalise"`
+	Metric    string   `yaml:"metric"`
+	Metrics   []string `yaml:"metrics"`
+	Combine   string   `yaml:"combine"`
+	Query     string   `yaml:"query"`
+	Smoothing float64  `yaml:"smoothing"`
+	Normalise *Range   `yaml:"normalise"`
 }
 
 type Range struct {
@@ -83,16 +94,56 @@ func Validate(m Mapping) []error {
 	}
 	for _, name := range m.InputNames() {
 		in := m.Inputs[name]
-		switch hasQuery := strings.TrimSpace(in.Query) != ""; {
-		case in.Metric == "" && !hasQuery:
-			errs = append(errs, fmt.Errorf("%s: input has no metric (or, for prometheus, query)", name))
-		case in.Metric != "" && hasQuery:
-			errs = append(errs, fmt.Errorf("%s: input has both a metric and a query; give one", name))
+		var given []string
+		if in.Metric != "" {
+			given = append(given, "a metric")
 		}
+		if len(in.Metrics) > 0 {
+			given = append(given, "metrics")
+		}
+		if strings.TrimSpace(in.Query) != "" {
+			given = append(given, "a query")
+		}
+		switch {
+		case len(given) == 0:
+			errs = append(errs, fmt.Errorf("%s: input has no metric, metrics or (for prometheus) query", name))
+		case len(given) > 1:
+			errs = append(errs, fmt.Errorf("%s: input has both %s; give one", name, strings.Join(given, " and ")))
+		}
+		errs = append(errs, validateCombine(name, in)...)
 		if in.Normalise != nil && in.Normalise.Min >= in.Normalise.Max {
 			errs = append(errs, fmt.Errorf("%s: invalid normalise range: min (%v) >= max (%v)",
 				name, in.Normalise.Min, in.Normalise.Max))
 		}
+	}
+	return errs
+}
+
+// validateCombine checks an input's metrics: and combine:.
+func validateCombine(name string, in Input) []error {
+	if len(in.Metrics) == 0 {
+		if in.Combine != "" {
+			return []error{fmt.Errorf("%s: combine is for metrics:, a list of metrics to combine", name)}
+		}
+		return nil
+	}
+	var errs []error
+	switch in.Combine {
+	case "max", "sum":
+	case "":
+		errs = append(errs, fmt.Errorf("%s: metrics need a combine: max or sum", name))
+	default:
+		errs = append(errs, fmt.Errorf("%s: combine %q: want max or sum", name, in.Combine))
+	}
+	seen := map[string]bool{}
+	for _, metric := range in.Metrics {
+		switch {
+		case metric == "":
+			errs = append(errs, fmt.Errorf("%s: metrics has an empty entry", name))
+		case seen[metric]:
+			errs = append(errs, fmt.Errorf("%s: metrics lists %s twice", name, metric))
+		}
+		seen[metric] = true
 	}
 	return errs
 }
@@ -106,6 +157,8 @@ func CheckSource(m Mapping, k source.Kind) []error {
 	for _, name := range m.InputNames() {
 		in := m.Inputs[name]
 		switch {
+		case k.Reads == source.Queries && len(in.Metrics) > 0:
+			errs = append(errs, fmt.Errorf("%s: the %s source needs a query, not metrics", name, k.Name))
 		case k.Reads == source.Queries && in.Query == "":
 			errs = append(errs, fmt.Errorf("%s: the %s source needs a query, not a metric", name, k.Name))
 		case k.Reads == source.Metrics && in.Query != "":
@@ -113,6 +166,45 @@ func CheckSource(m Mapping, k source.Kind) []error {
 		}
 	}
 	return errs
+}
+
+// CheckSources reports what keeps a mapping from working with several
+// sources at once, by their names: each metric has to start with one of
+// them and a dot (sentry.errors), as source.Merge names them, and none of
+// the sources runs queries.
+func CheckSources(m Mapping, names []string) []error {
+	prefixes := make([]string, len(names))
+	for i, n := range names {
+		prefixes[i] = n + "."
+	}
+	var errs []error
+	for _, name := range m.InputNames() {
+		in := m.Inputs[name]
+		if in.Query != "" {
+			errs = append(errs, fmt.Errorf("%s: several sources need metrics, not a query", name))
+		}
+		for _, metric := range in.MetricNames() {
+			if !slices.ContainsFunc(prefixes, func(p string) bool {
+				return strings.HasPrefix(metric, p) && len(metric) > len(p)
+			}) {
+				errs = append(errs, fmt.Errorf("%s: metric %s has no source prefix (want one of %s)",
+					name, metric, strings.Join(prefixes, ", ")))
+			}
+		}
+	}
+	return errs
+}
+
+// MetricNames returns the metrics an input reads: its metric, or its
+// metrics. An input with a query reads none.
+func (in Input) MetricNames() []string {
+	if len(in.Metrics) > 0 {
+		return in.Metrics
+	}
+	if in.Metric != "" {
+		return []string{in.Metric}
+	}
+	return nil
 }
 
 // Unbound returns the inputs a theme uses that the mapping doesn't provide.
@@ -176,16 +268,38 @@ func (c *Conditioner) Apply(raw map[string]float64) map[string]float64 {
 
 	out := make(map[string]float64, len(c.mapping.Inputs))
 	for name, in := range c.mapping.Inputs {
-		// Prometheus results, live or recorded, come keyed by input name.
-		key := in.Metric
-		if key == "" {
-			key = name
+		var v float64
+		switch {
+		case len(in.Metrics) > 0:
+			v = combine(in, raw)
+		case in.Metric != "":
+			v = raw[in.Metric]
+		default:
+			// Prometheus results, live or recorded, come keyed by input
+			// name.
+			v = raw[name]
 		}
-		v := c.smoothers[name].Update(raw[key])
+		v = c.smoothers[name].Update(v)
 		if in.Normalise != nil {
 			v = metrics.LogNormalise(v, in.Normalise.Min, in.Normalise.Max)
 		}
 		out[name] = v
+	}
+	return out
+}
+
+// combine reads an input's metrics, a missing one as 0, and combines
+// them.
+func combine(in Input, raw map[string]float64) float64 {
+	var out float64
+	for i, metric := range in.Metrics {
+		v := raw[metric]
+		switch {
+		case in.Combine == "sum":
+			out += v
+		case i == 0 || v > out:
+			out = v
+		}
 	}
 	return out
 }
