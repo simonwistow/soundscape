@@ -16,9 +16,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `driver: hue` can show a gradient lamp's segments as a Hue gradient: `gradient: blend` fades between them, and `gradient: bands` gives each its own stretch. A Hue light has one brightness, so over REST it takes its brightest segment's; `hue-entertainment` lights each segment separately.
 - `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
 - The speakers can play through more than one audio library: `--output speakers:backend=NAME` picks one, and `soundscape help` lists those built in. oto stays the default; a build with `-tags malgo` adds miniaudio, which needs cgo to build.
-- Build tags leave parts out: `nooto`, `nohue`, `nomidi`, `noosc`, `norecord`, `notelemetry`, `nofastly`, `noprometheus`, `nosentry` and `nowikipedia`. With all of them soundscape builds without cgo. README.md lists what each leaves out.
+- Build tags leave parts out: `nooto`, `nohue`, `nomidi`, `noosc`, `norecord`, `notelemetry`, `nobetterstack`, `nofastly`, `noprometheus`, `nosentry` and `nowikipedia`. With all of them soundscape builds without cgo. README.md lists what each leaves out.
 - `soundscape help` (and `-h`) lists every command, as well as the flags for playing.
 - A Sentry source: `--source sentry:ORG` polls Sentry's events API for transactions, spans, errors, p95 latency and failure rate. It needs a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`, and uses the EU region unless `url=` says otherwise. With `listen=`, it also takes an internal integration's signed webhooks for new and regressed issues, errors and alerts. `mappings/sentry.yaml` plays it, and README.md explains the setup.
+- `--source betterstack` plays Better Stack Uptime: it polls monitors, heartbeats and incidents with a token from `BETTERSTACK_API_TOKEN` (or `--token`), and counts incidents as they start, are acknowledged, resolve and reopen. With `listen=` and `BETTERSTACK_WEBHOOK_SECRET` it also takes Better Stack's incident webhooks, so they count at once. `mappings/betterstack.yaml` is its default mapping, and a build with `-tags nobetterstack` leaves it out. See README.md.
 
 ### Changed
 

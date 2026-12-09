@@ -1,0 +1,44 @@
+# Better Stack Uptime monitors, heartbeats and incidents -> theme inputs.
+#
+# Needs an Uptime (Incidents) API token, from BETTERSTACK_API_TOKEN or
+# --token; a team-scoped token is best, and a global token also needs
+# team=t123. Select it with --source betterstack, or
+# --source betterstack:interval=30s,team=t123 (interval is at least 10s).
+# For incident events as they happen, add listen=:8788, set
+# BETTERSTACK_WEBHOOK_SECRET (16 bytes or more), and point an outgoing
+# incident webhook at it; see README.md.
+#
+# Metric names:
+#   monitors_total, monitors_up, monitors_down, monitors_validating,
+#   monitors_paused, monitors_pending, monitors_maintenance,
+#   heartbeats_total, heartbeats_up, heartbeats_down, heartbeats_validating,
+#   heartbeats_paused, heartbeats_pending, heartbeats_maintenance,
+#   incidents_open, incidents_open_unacknowledged,
+#   incidents_open_acknowledged, incidents_open_validating,
+#   incidents_started, incidents_acknowledged, incidents_resolved,
+#   incidents_reopened (events per second),
+#   stale_s, poll_failures, webhooks_received.
+#
+# The ranges are placeholders, so tune normalise to your own account. With no
+# heartbeats, swap flow to monitors_up.
+
+inputs:
+  activity:
+    metric: monitors_up
+    smoothing: 10
+    normalise: { min: 0, max: 50 }
+
+  flow:
+    metric: heartbeats_up
+    smoothing: 30
+    normalise: { min: 0, max: 20 }
+
+  trouble:
+    metric: incidents_open
+    smoothing: 5
+    normalise: { min: 0, max: 5 }
+
+  quirks:
+    metric: incidents_started
+    smoothing: 1
+    normalise: { min: 0, max: 1 }
