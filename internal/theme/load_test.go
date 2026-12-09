@@ -85,3 +85,38 @@ sounds: []
 		t.Fatal("expected an error for the unknown sources field")
 	}
 }
+
+func TestLoadMood(t *testing.T) {
+	dir := t.TempDir()
+	themePath := filepath.Join(dir, "theme.yaml")
+	yaml := `
+name: test
+mood:
+  threat: threat
+  recovering: recovering
+  threshold: 0.5
+  confirm: 15
+  hold: 60
+  settle: 180
+  crossfade: 8
+sounds: []
+`
+	if err := os.WriteFile(themePath, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	th, err := Load(assets.Disk{}, themePath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := Mood{Threat: "threat", Recovering: "recovering", Threshold: 0.5, Confirm: 15, Hold: 60, Settle: 180, Crossfade: 8}
+	if th.Mood == nil || *th.Mood != want {
+		t.Fatalf("Mood = %+v, want %+v", th.Mood, want)
+	}
+
+	if err := os.WriteFile(themePath, []byte("name: test\nmood: { threat: threat, confim: 15 }\nsounds: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(assets.Disk{}, themePath); err == nil {
+		t.Fatal("expected an error for the misspelt confirm")
+	}
+}

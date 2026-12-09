@@ -195,3 +195,50 @@ func TestValidateRejectsProgramOnSamples(t *testing.T) {
 		t.Fatalf("expected a program-on-sample error, got: %v", errs)
 	}
 }
+
+func TestValidateMood(t *testing.T) {
+	valid := func() Theme {
+		th := moodTheme(testMood())
+		th.Weather = []Weather{{Name: "storm", Input: "trouble", Build: 1, Clear: 1}}
+		return th
+	}
+	if errs := Validate(valid()); len(errs) != 0 {
+		t.Fatalf("expected a valid mood, got: %v", errs)
+	}
+	noRecovering := valid()
+	noRecovering.Mood.Recovering = ""
+	if errs := Validate(noRecovering); len(errs) != 0 {
+		t.Fatalf("expected a mood without recovering to be valid, got: %v", errs)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		change func(*Theme)
+		want   string
+	}{
+		{"no threat", func(th *Theme) { th.Mood.Threat = "" }, "mood has no threat input"},
+		{"threat is weather", func(th *Theme) { th.Mood.Threat = "storm" }, `threat "storm" is weather`},
+		{"threat is the mood's", func(th *Theme) { th.Mood.Threat = "mood_calm" }, `threat "mood_calm" is one of the mood's own inputs`},
+		{"recovering is weather", func(th *Theme) { th.Mood.Recovering = "storm" }, `recovering "storm" is weather`},
+		{"recovering is threat", func(th *Theme) { th.Mood.Recovering = "threat" }, "recovering must differ from threat"},
+		{"threshold 0", func(th *Theme) { th.Mood.Threshold = 0 }, "invalid threshold 0 (expected more than 0, up to 1)"},
+		{"threshold 1.5", func(th *Theme) { th.Mood.Threshold = 1.5 }, "invalid threshold 1.5"},
+		{"crossfade 0", func(th *Theme) { th.Mood.Crossfade = 0 }, "crossfade must be more than 0 seconds"},
+		{"confirm -1", func(th *Theme) { th.Mood.Confirm = -1 }, "confirm can't be negative"},
+		{"hold -1", func(th *Theme) { th.Mood.Hold = -1 }, "hold can't be negative"},
+		{"settle -1", func(th *Theme) { th.Mood.Settle = -1 }, "settle can't be negative"},
+		{"weather named mood_threat", func(th *Theme) { th.Weather[0].Name = "mood_threat" }, `weather name "mood_threat" belongs to the mood`},
+		{"weather following mood_threat", func(th *Theme) { th.Weather[0].Input = "mood_threat" }, `input "mood_threat" belongs to the mood; weather can only follow the mapping's inputs`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := valid()
+			m := *th.Mood
+			th.Mood = &m
+			tc.change(&th)
+			errs := Validate(th)
+			if len(errs) != 1 || !containsMsg(errs, tc.want) {
+				t.Fatalf("expected just %q, got: %v", tc.want, errs)
+			}
+		})
+	}
+}
