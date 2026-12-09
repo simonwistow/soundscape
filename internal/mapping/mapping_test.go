@@ -158,3 +158,91 @@ func TestShippedMappingsValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadMetricsList(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.yaml")
+	os.WriteFile(path, []byte("inputs:\n  threat:\n    metrics: [a, b]\n    combine: max\n"), 0o644)
+	m, err := Load(assets.Disk{}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := m.Inputs["threat"]; strings.Join(in.Metrics, ",") != "a,b" || in.Combine != "max" {
+		t.Errorf("threat = %+v, want metrics a, b combined by max", in)
+	}
+	if errs := Validate(m); len(errs) != 0 {
+		t.Errorf("Validate: %v", errs)
+	}
+}
+
+func TestValidateCombine(t *testing.T) {
+	in := func(i Input) Mapping { return Mapping{Inputs: map[string]Input{"a": i}} }
+	for _, tc := range []struct {
+		name string
+		m    Mapping
+		want string
+	}{
+		{"metric and metrics", in(Input{Metric: "x", Metrics: []string{"y"}, Combine: "max"}), "both a metric and metrics"},
+		{"metrics and query", in(Input{Metrics: []string{"y"}, Combine: "max", Query: "up"}), "both metrics and a query"},
+		{"no combine", in(Input{Metrics: []string{"x", "y"}}), "metrics need a combine: max or sum"},
+		{"unknown combine", in(Input{Metrics: []string{"x", "y"}, Combine: "avg"}), `combine "avg": want max or sum`},
+		{"combine alone", in(Input{Metric: "x", Combine: "max"}), "combine is for metrics"},
+		{"empty entry", in(Input{Metrics: []string{"x", ""}, Combine: "sum"}), "metrics has an empty entry"},
+		{"duplicate", in(Input{Metrics: []string{"x", "x"}, Combine: "sum"}), "metrics lists x twice"},
+		{"neither", in(Input{}), "input has no metric, metrics or (for prometheus) query"},
+		{"one entry", in(Input{Metrics: []string{"x"}, Combine: "max"}), ""},
+		{"sum", in(Input{Metrics: []string{"x", "y"}, Combine: "sum"}), ""},
+	} {
+		expect(t, tc.name, Validate(tc.m), tc.want)
+	}
+}
+
+func TestConditionerCombines(t *testing.T) {
+	c := NewConditioner(Mapping{Inputs: map[string]Input{
+		"most":   {Metrics: []string{"a", "b"}, Combine: "max"},
+		"total":  {Metrics: []string{"a", "b"}, Combine: "sum"},
+		"slow":   {Metrics: []string{"a", "b"}, Combine: "sum", Smoothing: 10},
+		"absent": {Metrics: []string{"a", "missing"}, Combine: "sum"},
+	}})
+	got := c.Apply(map[string]float64{"a": 1, "b": 3})
+	for name, want := range map[string]float64{"most": 3, "total": 4, "slow": 4, "absent": 1} {
+		if got[name] != want {
+			t.Errorf("%s = %v, want %v", name, got[name], want)
+		}
+	}
+	// Combined first, then smoothed: 4 + (0-4)/10.
+	if got := c.Apply(map[string]float64{})["slow"]; got != 3.6 {
+		t.Errorf("slow = %v, want 3.6", got)
+	}
+}
+
+// Only an input with neither metric nor metrics reads its own name, as
+// prometheus results do.
+func TestConditionerCombineIgnoresInputName(t *testing.T) {
+	c := NewConditioner(Mapping{Inputs: map[string]Input{
+		"threat": {Metrics: []string{"a", "b"}, Combine: "max"},
+	}})
+	if got := c.Apply(map[string]float64{"threat": 9})["threat"]; got != 0 {
+		t.Errorf("threat = %v, want 0", got)
+	}
+}
+
+func TestCheckSourceRejectsMetricsForQueries(t *testing.T) {
+	m := Mapping{Inputs: map[string]Input{"a": {Metrics: []string{"x"}, Combine: "max"}}}
+	prometheus := source.Kind{Kind: spec.Kind{Name: "prometheus"}, Reads: source.Queries}
+	expect(t, "prometheus metrics list", CheckSource(m, prometheus), "the prometheus source needs a query, not metrics")
+}
+
+func TestInputMetricNames(t *testing.T) {
+	for _, tc := range []struct {
+		in   Input
+		want string
+	}{
+		{Input{Metric: "x"}, "x"},
+		{Input{Metrics: []string{"x", "y"}, Combine: "max"}, "x,y"},
+		{Input{Query: "up"}, ""},
+	} {
+		if got := strings.Join(tc.in.MetricNames(), ","); got != tc.want {
+			t.Errorf("%+v.MetricNames() = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

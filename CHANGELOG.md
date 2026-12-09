@@ -21,6 +21,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `soundscape help` (and `-h`) lists every command, as well as the flags for playing.
 - A Sentry source: `--source sentry:ORG` polls Sentry's events API for transactions, spans, errors, p95 latency and failure rate. It needs a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`, and uses the EU region unless `url=` says otherwise. With `listen=`, it also takes an internal integration's signed webhooks for new and regressed issues, errors and alerts. `mappings/sentry.yaml` plays it, and README.md explains the setup.
 - `--source betterstack` plays Better Stack Uptime: it polls monitors, heartbeats and incidents with a token from `BETTERSTACK_API_TOKEN` (or `--token`), and counts incidents as they start, are acknowledged, resolve and reopen. With `listen=` and `BETTERSTACK_WEBHOOK_SECRET` it also takes Better Stack's incident webhooks, so they count at once. `mappings/betterstack.yaml` is its default mapping, and a build with `-tags nobetterstack` leaves it out. See README.md.
+- A mapping input can combine several metrics with `metrics: [a, b]` and `combine: max` or `sum`, before smoothing and normalising.
 
 ### Changed
 
