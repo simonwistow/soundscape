@@ -15,8 +15,12 @@ import (
 	"time"
 )
 
-// A minimal good events-timeseries body for whichever query asked.
+// A minimal good events-timeseries body for whichever query asked, or
+// an empty list for the monitor endpoints.
 func goodBody(r *http.Request) string {
+	if r.URL.Path == uptimePath || r.URL.Path == monitorsPath {
+		return `[]`
+	}
 	q := r.URL.Query()
 	var series []string
 	for _, y := range q["yAxis"] {

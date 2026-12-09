@@ -26,10 +26,40 @@
 //	issues_regressed     resolved issues that came back
 //	issues_escalating    issues Sentry marked as escalating
 //	issues_resolved      issues resolved
+//	uptime_failures      uptime monitors that found a site down, or down
+//	                     again
+//	uptime_recoveries    uptime monitors that found it up again
+//	cron_failures        cron monitors that missed or failed a check-in,
+//	                     and error events whose title says a scheduled
+//	                     command failed (Laravel's "Scheduled command
+//	                     [...] failed with exit code [1]")
 //	error_events         error events, from the error resource
 //	error_events_LEVEL   the same for each of fatal, error, warning, info
 //	                     and debug
+//	error_events_unhandled  error events with an exception the app didn't
+//	                     catch (a mechanism with handled false)
+//	upstream_failures    error events whose title says a call to another
+//	                     service failed after retries ("failed after 3
+//	                     attempts")
+//	upstream_attempts    the attempts those calls made, up to 20 each
+//	timeouts             error events whose title says something timed out
 //	event_alerts         issue alert rules that fired
+//
+// The issues_ rates leave out issues in the outage category, which uptime
+// and cron monitors raise, as those count in uptime_failures,
+// uptime_recoveries and cron_failures instead.
+//
+// Two more levels are polled from the uptime and cron monitors after each
+// good events poll, and need no webhooks. They are polled in the
+// background, so a slow monitor endpoint never delays a tick or an events
+// poll. They are best-effort: a failure
+// is logged once for each status and holds the last value, and a level is
+// left out until its first good poll:
+//
+//	uptime_down    uptime monitors that are on and failing, from the
+//	               experimental /uptime/ endpoint
+//	crons_failing  cron monitor environments in error, leaving out
+//	               disabled monitors and muted monitors or environments
 //
 // Two levels are emitted on every tick while webhooks are on, even at 0.
 // They count the metric alerts open now, and start at 0 on a restart; an
@@ -58,8 +88,10 @@ var Metrics = []string{
 	"transactions", "spans", "errors", "p95_ms", "failure_rate", "ingest_delay_s", "stale_s",
 	"issues_new", "issues_regressed", "issues_escalating", "issues_resolved",
 	"error_events", "error_events_fatal", "error_events_error", "error_events_warning",
-	"error_events_info", "error_events_debug", "event_alerts",
-	"alerts_critical", "alerts_warning",
+	"error_events_info", "error_events_debug", "error_events_unhandled", "event_alerts",
+	"upstream_failures", "upstream_attempts", "timeouts",
+	"uptime_failures", "uptime_recoveries", "cron_failures",
+	"alerts_critical", "alerts_warning", "uptime_down", "crons_failing",
 }
 
 // Source polls Sentry every Interval and emits the values it holds once a
@@ -126,13 +158,29 @@ func (s *Source) Run(ctx context.Context, emit source.Emit) error {
 	if err != nil {
 		return err
 	}
-
 	var mu sync.Mutex
+
+	// The monitors are polled in the background, one poll at a time, so a
+	// slow monitor endpoint holds up neither a tick nor the events polls.
+	// A poll asked for while one runs is merged into the next.
+	monitors := make(chan struct{}, 1)
+	monitors <- struct{}{}
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		s.poller(ctx, st, &mu, delay)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-monitors:
+				s.pollMonitors(ctx, st, &mu)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		s.poller(ctx, st, &mu, delay, monitors)
 	}()
 	defer wg.Wait()
 
@@ -216,8 +264,9 @@ func (s *Source) startup(ctx context.Context, st *state) (time.Duration, error) 
 }
 
 // poller polls every Interval, or later after a failure, until ctx ends.
-// A failed poll leaves the held values as they were.
-func (s *Source) poller(ctx context.Context, st *state, mu *sync.Mutex, delay time.Duration) {
+// A failed poll leaves the held values as they were. After each good poll
+// it asks for a monitor poll on monitors, without waiting for it.
+func (s *Source) poller(ctx context.Context, st *state, mu *sync.Mutex, delay time.Duration, monitors chan<- struct{}) {
 	failures := 0
 	for sleep(ctx, delay) {
 		resps, h, err := s.poll(ctx)
@@ -234,6 +283,10 @@ func (s *Source) poller(ctx context.Context, st *state, mu *sync.Mutex, delay ti
 		mu.Lock()
 		st.update(resps)
 		mu.Unlock()
+		select {
+		case monitors <- struct{}{}:
+		default:
+		}
 		delay = nextDelay(http.StatusOK, h, 0, s.now(), s.Interval, s.jitter)
 	}
 }
