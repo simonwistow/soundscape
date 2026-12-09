@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/simonwistow/soundscape/internal/source"
 )
 
 // seenFor is how long an event key is remembered.
@@ -12,6 +14,10 @@ const seenFor = 24 * time.Hour
 
 // Event rates, counted per second between ticks.
 var rates = []string{"runs_succeeded", "runs_failed", "jobs_started", "jobs_failed", "webhooks_received"}
+
+// Events names the rates whose events are also reported one by one,
+// with their times (see source.EventSource).
+var Events = []string{"runs_succeeded", "runs_failed", "jobs_started", "jobs_failed"}
 
 // state is what polling and webhooks have learnt, behind one mutex.
 type state struct {
@@ -26,11 +32,15 @@ type state struct {
 	workflows map[string]workflow
 	// seen dedupes events, such as a run's attempt finishing, and
 	// webhook deliveries.
-	seen     map[string]time.Time
-	counts   *counter
-	lastGood time.Time
-	failures int
-	seeded   bool
+	seen   map[string]time.Time
+	counts *counter
+	// pending holds the events since the last tick, each played
+	// pollDelay or hookDelay after it happened.
+	pending              source.Pending
+	pollDelay, hookDelay time.Duration
+	lastGood             time.Time
+	failures             int
+	seeded               bool
 }
 
 func newState() *state {
@@ -86,21 +96,40 @@ func (st *state) apply(r pollResult, now time.Time) {
 		// Still on the page: remember it for another day.
 		st.seen[k] = now
 		if !ok && st.seeded {
-			st.completed(run.Conclusion)
+			at := run.UpdatedAt
+			if at.IsZero() {
+				at = now
+			}
+			st.completed(run.Conclusion, at, st.pollDelay)
 		}
 	}
 	st.seeded = true
 	st.prune(now)
 }
 
-// completed counts a run that finished. The caller holds mu.
-func (st *state) completed(conclusion string) {
+// completed counts a run that finished at at, to be played delay after
+// it. The caller holds mu.
+func (st *state) completed(conclusion string, at time.Time, delay time.Duration) {
 	switch {
 	case passed(conclusion):
-		st.counts.add("runs_succeeded")
+		st.happened("runs_succeeded", at, delay)
 	case failed(conclusion):
-		st.counts.add("runs_failed")
+		st.happened("runs_failed", at, delay)
 	}
+}
+
+// happened counts an event at at, and notes it. The caller holds mu.
+func (st *state) happened(rate string, at time.Time, delay time.Duration) {
+	st.counts.add(rate)
+	st.pending.Add(rate, at, delay)
+}
+
+// takeEvents returns the events since the last call, in the order they
+// are due.
+func (st *state) takeEvents() []source.Event {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.pending.Take()
 }
 
 // prune forgets keys not seen for a day. A run still on the newest page
@@ -185,7 +214,7 @@ func (st *state) workflowRun(action, repo string, r run, now time.Time) {
 		delete(st.active, r.ID)
 		st.touched[r.ID] = now
 		if st.first(k, now) {
-			st.completed(r.Conclusion)
+			st.completed(r.Conclusion, now, st.hookDelay)
 		}
 		repo = strings.ToLower(repo)
 		if r.HeadBranch != st.watched[repo] || !r.builds(repo) || (!passed(r.Conclusion) && !failed(r.Conclusion)) {
@@ -215,9 +244,9 @@ func (st *state) job(action string, id int64, attempt int, conclusion string, no
 	k := "job/" + strconv.FormatInt(id, 10) + "/" + strconv.Itoa(max(attempt, 1))
 	switch {
 	case action == "in_progress" && st.first(k+"/started", now):
-		st.counts.add("jobs_started")
+		st.happened("jobs_started", now, st.hookDelay)
 	case action == "completed" && failed(conclusion) && st.first(k+"/failed", now):
-		st.counts.add("jobs_failed")
+		st.happened("jobs_failed", now, st.hookDelay)
 	}
 }
 
@@ -227,7 +256,7 @@ func (st *state) suite(id int64, updated, conclusion string, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.first("suite/"+strconv.FormatInt(id, 10)+"/"+updated, now) {
-		st.completed(conclusion)
+		st.completed(conclusion, now, st.hookDelay)
 	}
 }
 

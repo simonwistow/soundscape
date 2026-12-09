@@ -12,14 +12,18 @@ name: forest-glade
 # It also has sounds for production signals, on optional inputs that only
 # some mappings bind (sentry, betterstack, incidents, all and simulate).
 # A mapping may leave an optional input out, and its sounds then stay silent.
-# Each is one sound per event: bind a per-second rate with no normalise,
-# and a sound with rate 0..1 plays about as often as the events happen.
+# Each is one sound per event. With a source that reports events (sentry,
+# betterstack, jira, github), trigger: events plays each one once, when it
+# happened plus the source's delay, at least min_gap seconds after the
+# last. Otherwise, as under simulate or a recording, the sound plays from
+# its rate instead: bind a per-second rate with no normalise, and rate
+# 0..1 plays about as often as the events happen.
 #   new_issues -> crows
 #   unhandled  -> grass rustling
 #   fatal      -> a single raven's croak
 #   regressions -> magpies chattering
 #   resolutions -> a soft wind chime
-#   retries     -> a frog's croak, one an attempt, up to one a second
+#   retries     -> a frog's croak, one an attempt
 #   timeouts      -> a creaking branch
 #   cron_failures -> a tawny owl's hoot
 #   outages       -> a blackbird's alarm call
@@ -49,6 +53,10 @@ name: forest-glade
 #   With spread: true, a tick's events are scattered at random across the
 #   time until the next tick, rather than all sounding together as it
 #   arrives.
+#   With trigger: events, a source's events each play it once instead,
+#   at the top of its velocity range, while its rate is only the fallback
+#   for sources that report none. min_gap (default 1) keeps its sounds
+#   apart, and max_queued (default 8) caps how many may wait their turn.
 #
 # type: continuous
 #   ramps a normalised value into min_value..max_value.
@@ -268,6 +276,8 @@ sounds:
     output: sample
     spread: true
     input: new_issues
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1
@@ -285,6 +295,8 @@ sounds:
     output: sample
     spread: true
     input: unhandled
+    trigger: events
+    min_gap: 1
     rate:
       min: 0
       max: 1
@@ -302,6 +314,8 @@ sounds:
     output: sample
     spread: true
     input: fatal
+    trigger: events
+    min_gap: 2
     rate:
       min: 0
       max: 1
@@ -319,6 +333,8 @@ sounds:
     output: sample
     spread: true
     input: regressions
+    trigger: events
+    min_gap: 2
     rate:
       min: 0
       max: 1
@@ -336,6 +352,8 @@ sounds:
     output: sample
     spread: true
     input: resolutions
+    trigger: events
+    min_gap: 3
     rate:
       min: 0
       max: 1
@@ -348,12 +366,16 @@ sounds:
       min: 0.89
       max: 1.12
 
-  # The rate is capped at one croak a second: a busier input clamps to 1.
+  # One croak for each retry attempt, so a call that gave up after three
+  # tries croaks three times, 0.6s apart.
   - name: frogs
     type: probabilistic
     output: sample
     spread: true
     input: retries
+    trigger: events
+    min_gap: 0.6
+    max_queued: 16
     rate:
       min: 0
       max: 1
@@ -371,6 +393,8 @@ sounds:
     output: sample
     spread: true
     input: timeouts
+    trigger: events
+    min_gap: 2.5
     rate:
       min: 0
       max: 1
@@ -388,6 +412,8 @@ sounds:
     output: sample
     spread: true
     input: cron_failures
+    trigger: events
+    min_gap: 2.5
     rate:
       min: 0
       max: 1
@@ -405,6 +431,8 @@ sounds:
     output: sample
     spread: true
     input: outages
+    trigger: events
+    min_gap: 3
     rate:
       min: 0
       max: 1
@@ -423,6 +451,8 @@ sounds:
     output: sample
     spread: true
     input: tickets_new
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1
@@ -440,6 +470,8 @@ sounds:
     output: sample
     spread: true
     input: tickets_moved
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1
@@ -457,6 +489,8 @@ sounds:
     output: sample
     spread: true
     input: tickets_commented
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1
@@ -474,6 +508,8 @@ sounds:
     output: sample
     spread: true
     input: tickets_resolved
+    trigger: events
+    min_gap: 0.5
     rate:
       min: 0
       max: 1
@@ -491,6 +527,8 @@ sounds:
     output: sample
     spread: true
     input: sla_breaches
+    trigger: events
+    min_gap: 2
     rate:
       min: 0
       max: 1
@@ -526,6 +564,8 @@ sounds:
     output: sample
     spread: true
     input: builds_passed
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1
@@ -543,6 +583,8 @@ sounds:
     output: sample
     spread: true
     input: builds_failed
+    trigger: events
+    min_gap: 1.5
     rate:
       min: 0
       max: 1

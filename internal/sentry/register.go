@@ -29,7 +29,8 @@ func init() {
 			Options:        []string{"project", "environment", "interval", "listen", "url"},
 			Help:           "Sentry's events API, polled every interval (default 30s, at least 10s); ORG defaults to SENTRY_ORG, the token (org:read) comes from --token or SENTRY_AUTH_TOKEN, project and environment take several joined with +, and url defaults to " + DefaultURL,
 		},
-		Open: open,
+		Open:   open,
+		Events: Events,
 	})
 }
 

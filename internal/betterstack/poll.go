@@ -23,6 +23,7 @@ const (
 // incident is the part of an incident the source uses.
 type incident struct {
 	id, status     string
+	startedAt      time.Time
 	acknowledgedAt time.Time
 	resolvedAt     time.Time
 }
@@ -63,6 +64,7 @@ type item struct {
 	ID         json.RawMessage `json:"id"`
 	Attributes struct {
 		Status         string `json:"status"`
+		StartedAt      string `json:"started_at"`
 		AcknowledgedAt string `json:"acknowledged_at"`
 		ResolvedAt     string `json:"resolved_at"`
 	} `json:"attributes"`
@@ -121,6 +123,7 @@ func (c *Client) poll(ctx context.Context) (pollResult, error) {
 		return incident{
 			id:             it.id(),
 			status:         it.Attributes.Status,
+			startedAt:      parseTime(it.Attributes.StartedAt),
 			acknowledgedAt: parseTime(it.Attributes.AcknowledgedAt),
 			resolvedAt:     parseTime(it.Attributes.ResolvedAt),
 		}, nil

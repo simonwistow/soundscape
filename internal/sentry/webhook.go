@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/simonwistow/soundscape/internal/source"
 )
 
 const (
@@ -38,6 +40,36 @@ type webhooks struct {
 	next     int
 	critical map[string]time.Time // metric alert id -> last seen
 	warning  map[string]time.Time
+	// pending holds each counted event, as it arrived, until the next
+	// tick.
+	pending source.Pending
+}
+
+// Events names the rates whose events are also reported one by one, as
+// they arrive (see source.EventSource): every rate webhooks count.
+var Events = []string{
+	"issues_new", "issues_regressed", "issues_escalating", "issues_resolved",
+	"error_events", "error_events_fatal", "error_events_error", "error_events_warning",
+	"error_events_info", "error_events_debug", "error_events_unhandled", "event_alerts",
+	"upstream_failures", "upstream_attempts", "timeouts",
+	"uptime_failures", "uptime_recoveries", "cron_failures",
+}
+
+// count counts n of an event that has just arrived, and notes each to
+// be played WebhookDelay later. The caller holds mu.
+func (h *webhooks) count(name string, n float64) {
+	h.counts[name] += n
+	at := h.now()
+	for range int(n) {
+		h.pending.Add(name, at, source.WebhookDelay)
+	}
+}
+
+// takeEvents returns the events since the last call.
+func (h *webhooks) takeEvents() []source.Event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pending.Take()
 }
 
 func newWebhooks(secret string, now func() time.Time) *webhooks {
@@ -211,30 +243,30 @@ func (h *webhooks) apply(resource string, p *payload) {
 		}
 		switch {
 		case p.Action == "created":
-			h.counts["issues_new"]++
+			h.count("issues_new", 1)
 		case p.Action == "unresolved" && p.Data.Issue.Substatus == "regressed":
-			h.counts["issues_regressed"]++
+			h.count("issues_regressed", 1)
 		case p.Action == "unresolved" && p.Data.Issue.Substatus == "escalating":
-			h.counts["issues_escalating"]++
+			h.count("issues_escalating", 1)
 		case p.Action == "resolved":
-			h.counts["issues_resolved"]++
+			h.count("issues_resolved", 1)
 		}
 	case "error":
 		if p.Action == "created" {
-			h.counts["error_events"]++
+			h.count("error_events", 1)
 			if lvl := p.Data.Error.Level; errorLevels[lvl] {
-				h.counts["error_events_"+lvl]++
+				h.count("error_events_"+lvl, 1)
 			}
 			if p.Data.Error.Exception.unhandled() {
-				h.counts["error_events_unhandled"]++
+				h.count("error_events_unhandled", 1)
 			}
 			for k, v := range classify(p.Data.Error.Title) {
-				h.counts[k] += v
+				h.count(k, v)
 			}
 		}
 	case "event_alert":
 		if p.Action == "triggered" {
-			h.counts["event_alerts"]++
+			h.count("event_alerts", 1)
 		}
 	case "metric_alert":
 		id := string(p.Data.MetricAlert.ID)
@@ -265,13 +297,13 @@ func (h *webhooks) outage(p *payload) {
 	switch p.Data.Issue.IssueType {
 	case "uptime_domain_failure":
 		if failed {
-			h.counts["uptime_failures"]++
+			h.count("uptime_failures", 1)
 		} else if p.Action == "resolved" {
-			h.counts["uptime_recoveries"]++
+			h.count("uptime_recoveries", 1)
 		}
 	case "monitor_check_in_failure":
 		if failed {
-			h.counts["cron_failures"]++
+			h.count("cron_failures", 1)
 		}
 	}
 }

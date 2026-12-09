@@ -30,7 +30,13 @@ type Merged struct {
 	Wait time.Duration
 	// Now times the merged ticks.
 	Now func() time.Time
+
+	events EmitEvent
 }
+
+// Events passes on the events of every part that reports them, each
+// metric prefixed as its rates are.
+func (m *Merged) Events(f EmitEvent) { m.events = f }
 
 // Merge runs parts as one source.
 func Merge(parts []Part) *Merged {
@@ -67,6 +73,15 @@ func (m *Merged) Run(ctx context.Context, emit Emit) error {
 	ticks := make(chan partTick)
 	done := make(chan partDone, len(m.Parts))
 	for i, p := range m.Parts {
+		if es, ok := p.Source.(EventSource); ok {
+			es.Events(func(ev Event) {
+				if m.events == nil {
+					return
+				}
+				ev.Metric = p.Name + "." + ev.Metric
+				m.events(ev)
+			})
+		}
 		go func() {
 			err := p.Source.Run(ctx, func(_ int64, metrics map[string]float64) {
 				select {

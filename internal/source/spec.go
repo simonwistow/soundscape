@@ -47,6 +47,10 @@ type Kind struct {
 	// Mapping names the mapping a source uses when --mappings doesn't
 	// say; nil means the one named after the kind.
 	Mapping func(Spec) (string, error)
+	// Events names the metrics a source of this kind also reports as
+	// events (see EventSource), so a run can tell which theme inputs
+	// events drive.
+	Events []string
 }
 
 var kinds = map[string]Kind{}

@@ -41,7 +41,8 @@ func init() {
 			Options:        []string{"repos", "branch", "interval", "listen", "url"},
 			Help:           "GitHub Actions workflow runs, polled every interval (default 30s, at least 10s); repos takes several joined with +, each name (with OWNER) or owner/name, and branch defaults to each repo's default branch; the token comes from --token or GITHUB_TOKEN, and listen= also needs GITHUB_WEBHOOK_SECRET",
 		},
-		Open: open,
+		Open:   open,
+		Events: Events,
 	})
 }
 

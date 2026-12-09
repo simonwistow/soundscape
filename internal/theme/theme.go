@@ -101,8 +101,14 @@ type Sound struct {
 	Pitch       float64 `yaml:"pitch"`
 	PitchJitter *Range  `yaml:"pitch_jitter"`
 	Spread      bool    `yaml:"spread"`
-	Program     *int    `yaml:"program"`
-	Bank        int     `yaml:"bank"`
+	// Trigger "events" plays a probabilistic sound once for each event
+	// on its input, with MinGap seconds between sounds and at most
+	// MaxQueued waiting (see events.go).
+	Trigger   string  `yaml:"trigger"`
+	MinGap    float64 `yaml:"min_gap"`
+	MaxQueued int     `yaml:"max_queued"`
+	Program   *int    `yaml:"program"`
+	Bank      int     `yaml:"bank"`
 
 	// Flock and crowd settings; see flock.go and crowd.go.
 	Size     *Range  `yaml:"size"`
@@ -136,6 +142,13 @@ type Engine struct {
 
 	// after runs f once d has passed; time.AfterFunc, except in tests.
 	after func(d time.Duration, f func())
+	// now tells the time events are due by; time.Now, except in tests.
+	now func() time.Time
+
+	// eventInputs are the inputs events drive, and pacers the queues of
+	// the sounds that play for them, by name (see events.go).
+	eventInputs map[string]bool
+	pacers      map[string]*pacer
 }
 
 // Load reads the theme at file in fsys (assets.Disk{} for the filesystem).
@@ -190,6 +203,7 @@ func NewEngineWithSeed(t Theme, out output.Output, seed int64) *Engine {
 		crowds:  make(map[string]*crowd),
 		weather: make(map[string]*weatherState),
 		after:   func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		now:     time.Now,
 	}
 }
 
@@ -200,6 +214,7 @@ func (e *Engine) UseClock(c clock.Clock) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.after = c.AfterFunc
+	e.now = c.Now
 }
 
 // Reload swaps in a new theme definition (e.g. for hot-reloading an edited
@@ -335,13 +350,7 @@ func (e *Engine) sendPrograms() {
 // Poisson process, so a tick can naturally produce zero, one, or several
 // events instead of at most one.
 func (e *Engine) processProbabilistic(sound Sound, value float64, dt float64) {
-	if sound.Rate == nil {
-		return
-	}
-	if sound.Output == "sample" && sound.SampleGroup == "" {
-		return
-	}
-	if sound.Output != "sample" && len(sound.Notes) == 0 {
+	if sound.Rate == nil || e.eventDriven(sound) || !playable(sound) {
 		return
 	}
 
@@ -350,50 +359,11 @@ func (e *Engine) processProbabilistic(sound Sound, value float64, dt float64) {
 	count := scheduler.PoissonCount(e.rng, lambda)
 
 	for i := 0; i < count; i++ {
-		var ev event.Event
 		var delay time.Duration
 		if sound.Spread {
 			delay = time.Duration(e.rng.Float64() * dt * float64(time.Second))
 		}
-
-		velocity := 80.0
-		if sound.Velocity != nil {
-			velocity = metrics.Lerp(sound.Velocity.Min, sound.Velocity.Max, value)
-		}
-
-		duration := sound.DurationMs
-		if duration <= 0 {
-			duration = 300
-		}
-
-		if sound.Output == "sample" {
-			pitch := 1.0
-			if sound.PitchJitter != nil {
-				pitch = metrics.Lerp(sound.PitchJitter.Min, sound.PitchJitter.Max, e.rng.Float64())
-			}
-			// A little random pan spread keeps repeated triggers (many
-			// birds in a flock) from all sounding like the same point.
-			pan := (e.rng.Float64()*2 - 1) * 0.4
-
-			ev = event.Sample{
-				Actor:      sound.Name,
-				Channel:    sound.Channel,
-				Group:      sound.SampleGroup,
-				Pitch:      pitch,
-				Velocity:   velocity,
-				Pan:        pan,
-				DurationMs: duration,
-			}
-		} else {
-			ev = event.Note{
-				Actor:      sound.Name,
-				Channel:    sound.Channel,
-				Pitch:      sound.Notes[e.rng.Intn(len(sound.Notes))],
-				Velocity:   int(velocity),
-				DurationMs: duration,
-			}
-		}
-
+		ev, _ := e.call(sound, value)
 		if delay == 0 {
 			_ = e.output.Send(ev)
 			continue
@@ -402,6 +372,61 @@ func (e *Engine) processProbabilistic(sound Sound, value float64, dt float64) {
 		// waits, and the backends are safe to call from another goroutine.
 		e.after(delay, func() { _ = e.output.Send(ev) })
 	}
+}
+
+// playable says whether a probabilistic sound has anything to play: a
+// sample group, or notes.
+func playable(sound Sound) bool {
+	if sound.Output == "sample" {
+		return sound.SampleGroup != ""
+	}
+	return len(sound.Notes) > 0
+}
+
+// call makes one of a probabilistic sound's calls, a note or a sample, at
+// the loudness value (0..1) gives it. ok is false for a sound with
+// nothing to play. The caller holds mu.
+func (e *Engine) call(sound Sound, value float64) (ev event.Event, ok bool) {
+	if !playable(sound) {
+		return nil, false
+	}
+
+	velocity := 80.0
+	if sound.Velocity != nil {
+		velocity = metrics.Lerp(sound.Velocity.Min, sound.Velocity.Max, value)
+	}
+
+	duration := sound.DurationMs
+	if duration <= 0 {
+		duration = 300
+	}
+
+	if sound.Output == "sample" {
+		pitch := 1.0
+		if sound.PitchJitter != nil {
+			pitch = metrics.Lerp(sound.PitchJitter.Min, sound.PitchJitter.Max, e.rng.Float64())
+		}
+		// A little random pan spread keeps repeated triggers (many
+		// birds in a flock) from all sounding like the same point.
+		pan := (e.rng.Float64()*2 - 1) * 0.4
+
+		return event.Sample{
+			Actor:      sound.Name,
+			Channel:    sound.Channel,
+			Group:      sound.SampleGroup,
+			Pitch:      pitch,
+			Velocity:   velocity,
+			Pan:        pan,
+			DurationMs: duration,
+		}, true
+	}
+	return event.Note{
+		Actor:      sound.Name,
+		Channel:    sound.Channel,
+		Pitch:      sound.Notes[e.rng.Intn(len(sound.Notes))],
+		Velocity:   int(velocity),
+		DurationMs: duration,
+	}, true
 }
 
 func (e *Engine) processContinuous(sound Sound, value float64) {

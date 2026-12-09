@@ -53,6 +53,14 @@ sends each one after a random delay of up to `elapsed_seconds`, scattering them 
 until the next tick. That suits a flock of birds or a bass line; a melody can sound better left on
 the beat.
 
+A probabilistic sound with `trigger: events` is driven by a source's events instead, when its
+input reads a metric the source reports as events (`source.EventSource`, `Kind.Events`). Each
+event carries when it happened and a delay; main routes it through `Conditioner.Route` to the
+inputs that read its metric, and `Engine.Trigger` schedules one sound at that time plus the
+delay. A pacer per sound keeps sounds `min_gap` apart, drops what would wait `max_queued` gaps
+or more, plays late events now and drops stale ones. `processProbabilistic` skips such a sound,
+so its rate draws nothing, unless no events reach its input, as under simulate.
+
 `flock` sounds are the first with state that lasts across ticks: the engine keeps the flocks
 passing over (`Engine.flocks`), timed against `Engine.clock`, the sum of every tick's
 `elapsed_seconds`. Flocks arrive like a probabilistic sound's events, at `rate` per second, each

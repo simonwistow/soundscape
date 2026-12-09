@@ -322,3 +322,35 @@ func effectiveSmoothing(in Input) float64 {
 	}
 	return in.Smoothing
 }
+
+// Route returns the inputs that read metric, in a stable order, for an
+// event to play on. An input combining several metrics hears the events
+// of each: combine: max takes the larger rate within a tick, but it
+// doesn't merge events, so one outage reported by two sources plays
+// twice.
+func (c *Conditioner) Route(metric string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, name := range c.mapping.InputNames() {
+		if slices.Contains(c.mapping.Inputs[name].MetricNames(), metric) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// EventInputs returns the inputs, in a stable order, that read at least
+// one of eventMetrics: the inputs events drive. An event-driven sound on
+// such an input ignores its rate, so any other metric it reads is lost.
+func EventInputs(m Mapping, eventMetrics []string) []string {
+	var out []string
+	for _, name := range m.InputNames() {
+		if slices.ContainsFunc(m.Inputs[name].MetricNames(), func(metric string) bool {
+			return slices.Contains(eventMetrics, metric)
+		}) {
+			out = append(out, name)
+		}
+	}
+	return out
+}

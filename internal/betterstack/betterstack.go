@@ -83,7 +83,13 @@ type Source struct {
 	jitter func() float64
 	// listening, if set, is told the webhook server's address.
 	listening func(net.Addr)
+	// events, if set, hears each event once, with its time.
+	events source.EmitEvent
 }
+
+// Events sends each incident event, with when it happened, to f as well
+// as counting it in the rates.
+func (s *Source) Events(f source.EmitEvent) { s.events = f }
 
 func (s *Source) String() string { return s.Client.String() }
 
@@ -98,6 +104,7 @@ func (s *Source) Run(ctx context.Context, emit source.Emit) error {
 	}
 
 	st := newState()
+	st.pollDelay, st.hookDelay = s.Interval+source.PollMargin, source.WebhookDelay
 	if err := s.startup(ctx, st, now); err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -138,8 +145,14 @@ func (s *Source) Run(ctx context.Context, emit source.Emit) error {
 		case <-ticker.C:
 			t := now()
 			m := st.snapshot(t, t.Sub(last).Seconds())
+			events := st.takeEvents()
 			last = t
 			emit(t.Unix(), m)
+			if s.events != nil {
+				for _, ev := range events {
+					s.events(ev)
+				}
+			}
 		}
 	}
 }

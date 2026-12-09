@@ -41,7 +41,8 @@ func init() {
 			Options:        []string{"projects", "interval", "listen", "sla", "waiting", "url"},
 			Help:           "Jira Cloud and Jira Service Management issues, polled every interval (default 60s, at least 15s, and at most 30m without listen=); SITE defaults to JIRA_SITE, the email comes from JIRA_EMAIL and the API token from --token or JIRA_API_TOKEN, projects takes keys joined with + (or set JIRA_JQL), and listen= also needs JIRA_WEBHOOK_SECRET",
 		},
-		Open: open,
+		Open:   open,
+		Events: Events,
 	})
 }
 

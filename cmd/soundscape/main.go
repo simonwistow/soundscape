@@ -141,6 +141,19 @@ func main() {
 		outs.tick(ts, raw)
 		engine.Process(ts, conditioner.Apply(raw))
 	}
+	// Events play on the inputs that read their metrics, when they're
+	// due, rather than as the rate of the tick that carries them.
+	events := eventMetrics(named, source.Lookup)
+	if es, ok := src.(source.EventSource); ok {
+		engine.SetEventInputs(mapping.EventInputs(m, events))
+		es.Events(func(ev source.Event) {
+			for _, input := range conditioner.Route(ev.Metric) {
+				engine.Trigger(input, ev.Due())
+			}
+		})
+	} else {
+		events = nil
+	}
 
 	if fast {
 		renderFast(stepper, process, virtual, outs.mixer, *duration)
@@ -164,7 +177,7 @@ func main() {
 		r := &reloader{
 			themeFile: themeFile, mappingFile: mappingFile, sources: named,
 			engine: engine, conditioner: conditioner, player: outs.player,
-			rebind: outs.rebind, theme: th, mapping: m,
+			rebind: outs.rebind, theme: th, mapping: m, events: events,
 		}
 		if !themeFile.BuiltIn {
 			go watchFile(themeFile.Path, r.reloadTheme)
@@ -303,6 +316,23 @@ func pickSources(values []string, mappingsFlag string) ([]source.Named, assets.F
 	}
 	f, err := assets.Mapping(mappingsFlag)
 	return named, f, err
+}
+
+// eventMetrics returns the metrics the sources report as events, named
+// as the mapping reads them: prefixed with their source's name when
+// there are several.
+func eventMetrics(named []source.Named, lookup func(string) (source.Kind, bool)) []string {
+	var out []string
+	for _, n := range named {
+		k, _ := lookup(n.Spec.Kind)
+		for _, metric := range k.Events {
+			if len(named) > 1 {
+				metric = n.Name + "." + metric
+			}
+			out = append(out, metric)
+		}
+	}
+	return out
 }
 
 // checkToken refuses --token with several sources, which couldn't all
@@ -656,6 +686,9 @@ type reloader struct {
 	player      *sampler.Player
 	rebind      []output.Rebinder
 
+	// events are the metrics the sources report as events.
+	events []string
+
 	mu      sync.Mutex
 	theme   theme.Theme
 	mapping mapping.Mapping
@@ -708,6 +741,9 @@ func (r *reloader) reloadMapping() error {
 	warnUnbound(m, r.theme)
 	r.rebindOutputs(r.theme, m)
 	r.conditioner.Reload(m)
+	if r.events != nil {
+		r.engine.SetEventInputs(mapping.EventInputs(m, r.events))
+	}
 	r.mapping = m
 	log.Printf("hot reload: %s: reloaded (%d inputs)", r.mappingFile, len(m.Inputs))
 	return nil
