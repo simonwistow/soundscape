@@ -20,8 +20,12 @@ func open(s source.Spec, env source.Env) (source.Source, error) {
 	if service == "" {
 		service = os.Getenv("FASTLY_SERVICE_ID")
 	}
-	if service == "" || env.Token == "" {
+	tok := env.Token
+	if tok == "" {
+		tok = os.Getenv("FASTLY_API_TOKEN")
+	}
+	if service == "" || tok == "" {
 		return nil, fmt.Errorf("the fastly source needs a service (fastly:service=SID or FASTLY_SERVICE_ID) and a token (--token or FASTLY_API_TOKEN)")
 	}
-	return Source{Client: NewClient(env.Token, service), Verbose: env.Verbose}, nil
+	return Source{Client: NewClient(tok, service), Verbose: env.Verbose}, nil
 }

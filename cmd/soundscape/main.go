@@ -34,7 +34,7 @@ func main() {
 	var (
 		sourceFlag   = flag.String("source", "", "where the telemetry comes from (default "+defaultSourceHelp()+"):"+source.Help())
 		mappingsFlag = flag.String("mappings", "", "mapping from the source's metrics to the theme's inputs: a name (mappings/NAME.yaml if there is one, else the built-in one) or a path (default: the one named after the source, e.g. wikipedia for --source wikipedia:wikis=enwiki)")
-		token        = flag.String("token", os.Getenv("FASTLY_API_TOKEN"), "Fastly API token")
+		token        = flag.String("token", "", "API token for the source; each source falls back to its own variable, e.g. FASTLY_API_TOKEN or SENTRY_AUTH_TOKEN")
 
 		themeFlag = flag.String("theme", "forest", "the theme: a name (themes/NAME/ if there is one, else the built-in one; see soundscape themes) or a path to a theme.yaml or its directory")
 		soundFont = flag.String("soundfont", "", "optional SF2 SoundFont, to play note and cc sounds through the speakers and into recordings")

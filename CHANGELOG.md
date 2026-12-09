@@ -16,14 +16,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `driver: hue` can show a gradient lamp's segments as a Hue gradient: `gradient: blend` fades between them, and `gradient: bands` gives each its own stretch. A Hue light has one brightness, so over REST it takes its brightest segment's; `hue-entertainment` lights each segment separately.
 - `soundscape validate --lights FILE` checks a lights file against the theme (and the mapping, with `--source` or `--mappings`).
 - The speakers can play through more than one audio library: `--output speakers:backend=NAME` picks one, and `soundscape help` lists those built in. oto stays the default; a build with `-tags malgo` adds miniaudio, which needs cgo to build.
-- Build tags leave parts out: `nooto`, `nohue`, `nomidi`, `noosc`, `norecord`, `notelemetry`, `nofastly`, `noprometheus` and `nowikipedia`. With all of them soundscape builds without cgo. README.md lists what each leaves out.
+- Build tags leave parts out: `nooto`, `nohue`, `nomidi`, `noosc`, `norecord`, `notelemetry`, `nofastly`, `noprometheus`, `nosentry` and `nowikipedia`. With all of them soundscape builds without cgo. README.md lists what each leaves out.
 - `soundscape help` (and `-h`) lists every command, as well as the flags for playing.
+- A Sentry source: `--source sentry:ORG` polls Sentry's events API for transactions, spans, errors, p95 latency and failure rate. It needs a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`, and uses the EU region unless `url=` says otherwise. With `listen=`, it also takes an internal integration's signed webhooks for new and regressed issues, errors and alerts. `mappings/sentry.yaml` plays it, and README.md explains the setup.
 
 ### Changed
 
 - Commands that belong to one part of soundscape are grouped under its name: `soundscape midi-ports` is now `soundscape midi ports`, and `soundscape soundfont-presets` is `soundscape soundfont presets`. The old names are gone.
 - An unknown command, such as a typo, is an error, rather than being ignored while soundscape plays.
 - `soundscape help` lists the `--source` and `--output` kinds alphabetically, now that each part of soundscape brings its own.
+- `--token` no longer defaults to `FASTLY_API_TOKEN`; each source reads its own variable.
 
 ### Security
 
