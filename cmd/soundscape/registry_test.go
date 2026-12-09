@@ -17,7 +17,7 @@ import (
 
 // The parts register their kinds only if main imports them (plugins.go).
 func TestEverySourceAndOutputIsRegistered(t *testing.T) {
-	if got, want := source.Kinds(), []string{"betterstack", "fastly", "file", "jira", "prometheus", "sentry", "simulate", "wikipedia"}; !slices.Equal(got, want) {
+	if got, want := source.Kinds(), []string{"betterstack", "fastly", "file", "github", "jira", "prometheus", "sentry", "simulate", "wikipedia"}; !slices.Equal(got, want) {
 		t.Errorf("--source kinds are %q, want %q", got, want)
 	}
 	want := []string{"console", "file", "lights", "midi", "midi-file", "midi-virtual", "osc", "speakers", "stream", "telemetry"}
