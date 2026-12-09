@@ -67,3 +67,8 @@ inputs:
   recovering:
     metric: incidents_open_acknowledged
     smoothing: 1
+
+  # Whether Better Stack's data is current (see "When data goes quiet" in the
+  # README). The mood stops the music when it isn't.
+  data_fresh:
+    metric: fresh

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/simonwistow/soundscape/internal/mapping"
+	"github.com/simonwistow/soundscape/internal/source"
 )
 
 // The default mapping loads, validates, and binds only metrics the source
@@ -23,7 +24,8 @@ func TestMappingLoadsAndValidates(t *testing.T) {
 			t.Errorf("input %s binds no metric", name)
 		}
 		for _, metric := range in.MetricNames() {
-			if !slices.Contains(Metrics, metric) {
+			// A run adds fresh to a polled source's ticks (source.Watch).
+			if !slices.Contains(Metrics, metric) && metric != source.FreshMetric {
 				t.Errorf("input %s binds metric %q, want one of %v", name, metric, Metrics)
 			}
 		}

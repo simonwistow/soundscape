@@ -79,10 +79,12 @@ func (p *Player) Send(e event.Event) error {
 
 	gain := clamp32(float32(v.Velocity), 0, 1)
 	pan := clamp32(float32(v.Pan), -1, 1)
+	muffle := clamp32(float32(v.Muffle), 0, 1)
 
 	if v.Loop {
 		if existing, ok := p.loops[v.Actor]; ok {
 			existing.targetGain = gain
+			existing.targetMuffle = muffle
 			existing.pan = pan
 			if v.Pitch > 0 {
 				existing.pitch = v.Pitch
@@ -96,6 +98,7 @@ func (p *Player) Send(e event.Event) error {
 		}
 		p.nextID++
 		voice := newLoopVoice(p.nextID, v.Actor, sample, v.Pitch, gain, pan, p.sampleRate)
+		voice.muffle, voice.targetMuffle = muffle, muffle
 		p.loops[v.Actor] = voice
 		return nil
 	}

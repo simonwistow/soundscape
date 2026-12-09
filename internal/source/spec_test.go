@@ -24,17 +24,17 @@ func TestParseSpecs(t *testing.T) {
 		in   []string
 		want []Named
 	}{
-		{[]string{"k1:t", "k2"}, []Named{{"k1", Spec{Kind: "k1", Target: "t"}}, {"k2", Spec{Kind: "k2"}}}},
+		{[]string{"k1:t", "k2"}, []Named{{Name: "k1", Spec: Spec{Kind: "k1", Target: "t"}}, {Name: "k2", Spec: Spec{Kind: "k2"}}}},
 		{[]string{"k1:a,name=prod", "k1:b,name=test"}, []Named{
-			{"prod", Spec{Kind: "k1", Target: "a"}},
-			{"test", Spec{Kind: "k1", Target: "b"}},
+			{Name: "prod", Spec: Spec{Kind: "k1", Target: "a"}},
+			{Name: "test", Spec: Spec{Kind: "k1", Target: "b"}},
 		}},
 		// The target is optional, so name= is an option, not the target.
 		{[]string{"k1:name=p", "k2:x=1,name=q"}, []Named{
-			{"p", Spec{Kind: "k1"}},
-			{"q", Spec{Kind: "k2", Options: map[string]string{"x": "1"}}},
+			{Name: "p", Spec: Spec{Kind: "k1"}},
+			{Name: "q", Spec: Spec{Kind: "k2", Options: map[string]string{"x": "1"}}},
 		}},
-		{[]string{"k2:name=solo"}, []Named{{"solo", Spec{Kind: "k2"}}}},
+		{[]string{"k2:name=solo"}, []Named{{Name: "solo", Spec: Spec{Kind: "k2"}}}},
 	} {
 		got, err := ParseSpecs(tc.in)
 		if err != nil {

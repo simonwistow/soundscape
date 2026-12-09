@@ -214,6 +214,9 @@ type state struct {
 	ingest float64
 	status string
 	logged map[string]bool
+	// polledAt is when the last good events poll came back; zero before
+	// the first.
+	polledAt time.Time
 }
 
 func newState(verbose bool) *state {
@@ -312,6 +315,9 @@ func (st *state) apply(a axis, r response) {
 	st.ends[a.metric] = b.Timestamp/1000 + interval
 }
 
+// polled notes a good events poll at now, for poll_age_s.
+func (st *state) polled(now time.Time) { st.polledAt = now }
+
 // metrics is one tick's worth: the held values, ingest_delay_s once a poll
 // has run, and stale_s, how long ago the oldest of the newest complete
 // buckets ended.
@@ -327,6 +333,9 @@ func (st *state) metrics(now time.Time) map[string]float64 {
 	}
 	if !math.IsInf(oldest, 1) {
 		m["stale_s"] = float64(now.UnixMilli())/1000 - oldest
+	}
+	if !st.polledAt.IsZero() {
+		m["poll_age_s"] = max(0, now.Sub(st.polledAt).Seconds())
 	}
 	return m
 }

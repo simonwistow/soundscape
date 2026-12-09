@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/simonwistow/soundscape/internal/spec"
 )
@@ -17,6 +18,11 @@ type Spec = spec.Spec
 // nameOption names a source, to prefix its metrics when there are
 // several. Every kind takes it.
 const nameOption = "name"
+
+// staleAfterOption says how long a polled source may go without a good
+// poll before its data counts as stale (see Watch). Every kind takes it;
+// one that doesn't poll never goes stale.
+const staleAfterOption = "stale_after"
 
 // Reads says whether a kind of source reads a mapping's metrics, runs its
 // queries, or either.
@@ -77,8 +83,8 @@ func Lookup(name string) (Kind, bool) {
 func set() spec.Set {
 	s := spec.Set{
 		Flag: "--source", Noun: "source",
-		Common:     []string{nameOption},
-		CommonHelp: "names a source, to prefix its metrics when there are several (NAME.metric); it defaults to the kind, so two of one kind need one each",
+		Common:     []string{nameOption, staleAfterOption},
+		CommonHelp: "the name prefixes a source's metrics when there are several (NAME.metric); it defaults to the kind, so two of one kind need one each. stale_after is how long a polled source may go without a good poll before its data counts as stale (default three of its poll intervals)",
 	}
 	for _, name := range Kinds() {
 		s.Kinds = append(s.Kinds, kinds[name].Kind)
@@ -107,6 +113,8 @@ func ParseSpec(s string) (Spec, error) { return set().Parse(s) }
 type Named struct {
 	Name string
 	Spec Spec
+	// StaleAfter is its stale_after=, or 0 for the default.
+	StaleAfter time.Duration
 }
 
 // validName is what a name= may be. A dot would be ambiguous, since it
@@ -123,6 +131,18 @@ func ParseSpecs(values []string) ([]Named, error) {
 		s, err := ParseSpec(v)
 		if err != nil {
 			return nil, err
+		}
+		var staleAfter time.Duration
+		if sv, ok := s.Options[staleAfterOption]; ok {
+			d, err := time.ParseDuration(sv)
+			if err != nil || d <= 0 {
+				return nil, fmt.Errorf("--source %s: stale_after=%q: want a duration more than 0, such as 3m", v, sv)
+			}
+			staleAfter = d
+			delete(s.Options, staleAfterOption)
+			if len(s.Options) == 0 {
+				s.Options = nil
+			}
 		}
 		name, ok := s.Options[nameOption]
 		if ok {
@@ -150,7 +170,7 @@ func ParseSpecs(values []string) ([]Named, error) {
 			return nil, fmt.Errorf("two sources are named %q", name)
 		}
 		explicit[name] = ok
-		named = append(named, Named{Name: name, Spec: s})
+		named = append(named, Named{Name: name, Spec: s, StaleAfter: staleAfter})
 	}
 	return named, nil
 }

@@ -133,3 +133,10 @@ inputs:
   main_red:
     metric: github.branches_red
     smoothing: 1
+
+  # How much of the data is current: the share of the sources whose last
+  # good poll is recent (see "When data goes quiet" in the README). The
+  # mood thins the music below 1 and stops it at 0.
+  data_fresh:
+    metrics: [sentry.fresh, betterstack.fresh, jira.fresh, github.fresh]
+    combine: mean

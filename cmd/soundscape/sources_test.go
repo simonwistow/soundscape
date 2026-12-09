@@ -247,7 +247,7 @@ func TestIncidentsMapping(t *testing.T) {
 	for name, in := range m.Inputs {
 		for _, metric := range in.MetricNames() {
 			kind, bare, _ := strings.Cut(metric, ".")
-			if !slices.Contains(emits[kind], bare) {
+			if !slices.Contains(emits[kind], bare) && bare != source.FreshMetric {
 				t.Errorf("%s binds %s, which the %s source doesn't emit", name, metric, kind)
 			}
 		}
@@ -283,7 +283,7 @@ func TestAllMapping(t *testing.T) {
 	for name, in := range m.Inputs {
 		for _, metric := range in.MetricNames() {
 			kind, bare, _ := strings.Cut(metric, ".")
-			if !slices.Contains(emits[kind], bare) {
+			if !slices.Contains(emits[kind], bare) && bare != source.FreshMetric {
 				t.Errorf("%s binds %s, which the %s source doesn't emit", name, metric, kind)
 			}
 		}

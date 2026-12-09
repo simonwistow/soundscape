@@ -7,6 +7,15 @@ import "math"
 // continuous control value updates every tick.
 const gainSmoothingSeconds = 0.15
 
+// Muffle cutoffs: a loop's low-pass runs from openHz, unmuffled, down to
+// muffledHz, fully muffled, on a log scale, through two one-pole stages
+// (12 dB an octave), enough to sound like music heard through a wall.
+const (
+	openHz     = 20000.0
+	muffledHz  = 600.0
+	muffleIdle = 1e-4 // below this, and heading for 0, the filter is off
+)
+
 // fadeSeconds is the one-shot click-avoidance fade applied at the start and
 // end of every triggered sample.
 const fadeSeconds = 0.008
@@ -23,6 +32,12 @@ type voice struct {
 	gain       float32 // current smoothed gain
 	targetGain float32 // loop voices glide towards this
 	pan        float32 // -1..1
+
+	// muffle glides towards targetMuffle, as gain does; lp holds the
+	// low-pass's two stages for each channel.
+	muffle       float32
+	targetMuffle float32
+	lp           [4]float32
 
 	// One-shot playback bookkeeping. stopAtFrame is the output-frame index
 	// (from voice start) at which the note should be silent; -1 means "play
@@ -98,6 +113,7 @@ func (v *voice) render(out []float32, frames int, sampleRate int) {
 	for i := 0; i < frames; i++ {
 		if v.looping {
 			v.gain += (v.targetGain - v.gain) * coeff
+			v.muffle += (v.targetMuffle - v.muffle) * coeff
 		}
 
 		envelope := v.envelopeAt(v.framesPlayed)
@@ -122,6 +138,10 @@ func (v *voice) render(out []float32, frames int, sampleRate int) {
 		l := data[i0*2] + (data[i1*2]-data[i0*2])*frac
 		r := data[i0*2+1] + (data[i1*2+1]-data[i0*2+1])*frac
 
+		if v.looping {
+			l, r = v.lowpass(l, r, sampleRate)
+		}
+
 		g := v.gain * envelope
 		out[i*2] += l * g * panL
 		out[i*2+1] += r * g * panR
@@ -134,6 +154,24 @@ func (v *voice) render(out []float32, frames int, sampleRate int) {
 			return
 		}
 	}
+}
+
+// lowpass muffles one frame of a loop by its current muffle. Unmuffled,
+// it passes the frame through untouched, and keeps the filter level with
+// it, so muffling starts without a click.
+func (v *voice) lowpass(l, r float32, sampleRate int) (float32, float32) {
+	if v.targetMuffle == 0 && v.muffle < muffleIdle {
+		v.muffle = 0
+		v.lp = [4]float32{l, l, r, r}
+		return l, r
+	}
+	hz := openHz * math.Pow(muffledHz/openHz, float64(v.muffle))
+	a := float32(1 - math.Exp(-2*math.Pi*hz/float64(sampleRate)))
+	v.lp[0] += (l - v.lp[0]) * a
+	v.lp[1] += (v.lp[0] - v.lp[1]) * a
+	v.lp[2] += (r - v.lp[2]) * a
+	v.lp[3] += (v.lp[2] - v.lp[3]) * a
+	return v.lp[1], v.lp[3]
 }
 
 // envelopeAt returns the fade-in/fade-out multiplier for a one-shot voice at

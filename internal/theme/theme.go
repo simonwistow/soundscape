@@ -101,6 +101,10 @@ type Sound struct {
 	Pitch       float64 `yaml:"pitch"`
 	PitchJitter *Range  `yaml:"pitch_jitter"`
 	Spread      bool    `yaml:"spread"`
+	// Muffle names an input that low-passes a sample_loop, from 0
+	// (open) to 1 (as though from another room), such as the mood's
+	// mood_thin.
+	Muffle string `yaml:"muffle"`
 	// Trigger "events" plays a probabilistic sound once for each event
 	// on its input, with MinGap seconds between sounds and at most
 	// MaxQueued waiting (see events.go).
@@ -242,7 +246,7 @@ func Inputs(t Theme) []string {
 		seen[w.Name] = true
 	}
 	if t.Mood != nil {
-		for _, name := range MoodInputs {
+		for _, name := range MoodProvides {
 			seen[name] = true
 		}
 	}
@@ -260,9 +264,11 @@ func Inputs(t Theme) []string {
 	if t.Mood != nil {
 		use(t.Mood.Threat)
 		use(t.Mood.Recovering)
+		use(t.Mood.Fresh)
 	}
 	for _, sound := range t.Sounds {
 		use(sound.Input)
+		use(sound.Muffle)
 	}
 	return names
 }
@@ -319,7 +325,7 @@ func (e *Engine) Process(timestamp int64, inputs map[string]float64) {
 		case "probabilistic":
 			e.processProbabilistic(sound, value, dt)
 		case "continuous":
-			e.processContinuous(sound, value)
+			e.processContinuous(sound, value, metrics.Clamp(inputs[sound.Muffle], 0, 1))
 		case "flock":
 			e.launchFlocks(sound, value, dt)
 		case "crowd":
@@ -429,7 +435,7 @@ func (e *Engine) call(sound Sound, value float64) (ev event.Event, ok bool) {
 	}, true
 }
 
-func (e *Engine) processContinuous(sound Sound, value float64) {
+func (e *Engine) processContinuous(sound Sound, value, muffle float64) {
 	v := metrics.Lerp(sound.MinValue, sound.MaxValue, value)
 
 	if sound.Output == "sample_loop" {
@@ -447,6 +453,7 @@ func (e *Engine) processContinuous(sound Sound, value float64) {
 			Loop:     true,
 			Pitch:    pitch,
 			Velocity: v,
+			Muffle:   muffle,
 		})
 		return
 	}

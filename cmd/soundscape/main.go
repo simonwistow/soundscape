@@ -360,12 +360,36 @@ func describeSources(named []source.Named) string {
 // openSources opens every source; several run as one, their metrics
 // prefixed with their names.
 func openSources(named []source.Named, env source.Env) (source.Source, error) {
+	return watchSources(named, func(sp source.Spec) (source.Source, []string, error) {
+		src, err := source.Open(sp, env)
+		if err != nil {
+			return nil, nil, err
+		}
+		var events []string
+		if k, ok := source.Lookup(sp.Kind); ok {
+			events = k.Events
+		}
+		return src, events, nil
+	})
+}
+
+// watchSources opens each source with open, which also gives its event
+// metrics, watches whether a polled one's data is current (see
+// source.Watch), and merges several into one.
+func watchSources(named []source.Named, open func(source.Spec) (source.Source, []string, error)) (source.Source, error) {
+	watched := func(n source.Named) (source.Source, error) {
+		src, events, err := open(n.Spec)
+		if err != nil {
+			return nil, err
+		}
+		return source.Watch(n.Name, src, n.StaleAfter, events), nil
+	}
 	if len(named) == 1 {
-		return source.Open(named[0].Spec, env)
+		return watched(named[0])
 	}
 	parts := make([]source.Part, len(named))
 	for i, n := range named {
-		src, err := source.Open(n.Spec, env)
+		src, err := watched(n)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", n.Name, err)
 		}

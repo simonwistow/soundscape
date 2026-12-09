@@ -51,11 +51,19 @@ type Sample struct {
 	Velocity   float64 // 0..1 gain
 	Pan        float64 // -1 (left) .. 1 (right), 0 = centre
 	DurationMs int
+	// Muffle low-passes a loop, from 0 (open) to 1 (as though from
+	// another room), so it sounds further off or thinner, not just
+	// quieter. One-shots ignore it.
+	Muffle float64
 }
 
 func (s Sample) Describe() string {
-	return fmt.Sprintf("SAMPLE actor=%s channel=%d group=%s loop=%t pitch=%.3f velocity=%.3f pan=%.2f duration=%dms",
+	d := fmt.Sprintf("SAMPLE actor=%s channel=%d group=%s loop=%t pitch=%.3f velocity=%.3f pan=%.2f duration=%dms",
 		s.Actor, s.Channel, s.Group, s.Loop, s.Pitch, s.Velocity, s.Pan, s.DurationMs)
+	if s.Muffle > 0 {
+		d += fmt.Sprintf(" muffle=%.2f", s.Muffle)
+	}
+	return d
 }
 
 // Control is a continuously varying environmental parameter (river volume,

@@ -18,7 +18,7 @@ func names(th theme.Theme, m mapping.Mapping) output.Names {
 		n.Inputs = append(n.Inputs, w.Name)
 	}
 	if th.Mood != nil {
-		n.Inputs = append(n.Inputs, theme.MoodInputs...)
+		n.Inputs = append(n.Inputs, theme.MoodProvides...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Inputs)) {
 		if !slices.Contains(n.Inputs, name) {

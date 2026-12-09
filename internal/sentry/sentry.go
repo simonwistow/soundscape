@@ -15,6 +15,7 @@
 //	ingest_delay_s  how far behind Sentry says its ingestion is
 //	stale_s         how long ago the newest complete bucket ended; it rises
 //	                when polls fail or Sentry's data stops moving
+//	poll_age_s      seconds since the last good events poll
 //
 // With listen= the source also serves POST /webhook for an internal
 // integration's webhooks, checked against SENTRY_CLIENT_SECRET. Webhooks
@@ -85,7 +86,7 @@ import (
 // Metrics names every metric the source can emit, as the package doc
 // describes them.
 var Metrics = []string{
-	"transactions", "spans", "errors", "p95_ms", "failure_rate", "ingest_delay_s", "stale_s",
+	"transactions", "spans", "errors", "p95_ms", "failure_rate", "ingest_delay_s", "stale_s", "poll_age_s",
 	"issues_new", "issues_regressed", "issues_escalating", "issues_resolved",
 	"error_events", "error_events_fatal", "error_events_error", "error_events_warning",
 	"error_events_info", "error_events_debug", "error_events_unhandled", "event_alerts",
@@ -259,6 +260,7 @@ func (s *Source) startup(ctx context.Context, st *state) (time.Duration, error) 
 		resps, h, err := s.poll(ctx)
 		if err == nil {
 			st.update(resps)
+			st.polled(s.now())
 			return nextDelay(http.StatusOK, h, 0, s.now(), s.Interval, s.jitter), nil
 		}
 		if ctx.Err() != nil {
@@ -295,6 +297,7 @@ func (s *Source) poller(ctx context.Context, st *state, mu *sync.Mutex, delay ti
 		failures = 0
 		mu.Lock()
 		st.update(resps)
+		st.polled(s.now())
 		mu.Unlock()
 		select {
 		case monitors <- struct{}{}:
@@ -314,4 +317,16 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// PollInterval is how often the source polls while all is well (see
+// source.Polled).
+func (s *Source) PollInterval() time.Duration { return max(s.Interval, minInterval) }
+
+// PollAge reads a tick's poll_age_s, the time since the last good events
+// poll. stale_s won't do: it follows the newest complete bucket, which
+// lags by a minute or more even when every poll succeeds.
+func (s *Source) PollAge(m map[string]float64) (time.Duration, bool) {
+	v, ok := m["poll_age_s"]
+	return time.Duration(v * float64(time.Second)), ok
 }
