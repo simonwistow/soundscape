@@ -38,3 +38,25 @@ inputs:
     metric: issues_created
     smoothing: 1
     normalise: { min: 0, max: 0.05 }
+
+  # The forest's village workshop, one sound per event: rates a second,
+  # with no smoothing or normalise.
+  tickets_new:
+    metric: issues_created
+    smoothing: 1
+
+  tickets_moved:
+    metric: issues_transitioned
+    smoothing: 1
+
+  tickets_commented:
+    metric: issues_commented
+    smoothing: 1
+
+  tickets_resolved:
+    metric: issues_resolved
+    smoothing: 1
+
+  sla_breaches:
+    metric: sla_breached
+    smoothing: 1

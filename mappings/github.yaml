@@ -37,3 +37,27 @@ inputs:
   quirks:
     metric: runs_failed
     smoothing: 1
+
+  # The forest's distant industry. The machinery runs louder as more
+  # builds run or wait, up to six.
+  builds_running:
+    metrics: [runs_in_progress, runs_queued]
+    combine: sum
+    smoothing: 10
+    normalise: { min: 0, max: 6 }
+
+  # One sound per finished run: rates a second, with no smoothing or
+  # normalise.
+  builds_passed:
+    metric: runs_succeeded
+    smoothing: 1
+
+  builds_failed:
+    metric: runs_failed
+    smoothing: 1
+
+  # The buzzer sounds while any watched branch is red: the count clamps
+  # to 1.
+  main_red:
+    metric: branches_red
+    smoothing: 1

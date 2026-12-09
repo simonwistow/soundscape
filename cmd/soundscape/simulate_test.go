@@ -14,18 +14,23 @@ import (
 	"github.com/simonwistow/soundscape/internal/theme"
 )
 
-// tally counts each sound's samples, and the moods that have fully faded
-// in.
+// tally counts each sound's samples, the loudest each loop has been, and
+// the moods that have fully faded in.
 type tally struct {
 	mu      sync.Mutex
 	sounds  map[string]int
+	loops   map[string]float64
 	visited map[string]bool
 }
 
 func (t *tally) Send(e event.Event) error {
-	if s, ok := e.(event.Sample); ok && !s.Loop {
+	if s, ok := e.(event.Sample); ok {
 		t.mu.Lock()
-		t.sounds[s.Actor]++
+		if s.Loop {
+			t.loops[s.Actor] = max(t.loops[s.Actor], s.Velocity)
+		} else {
+			t.sounds[s.Actor]++
+		}
 		t.mu.Unlock()
 	}
 	return nil
@@ -39,9 +44,10 @@ func (t *tally) OnInputs(_ time.Time, in map[string]float64) {
 	}
 }
 
-// Offline, the simulation plays the forest's beds and production sounds:
-// over half an hour the mood turns to threat, recovers and calms again,
-// and every production sound plays.
+// Offline, the simulation plays the forest's beds, production sounds,
+// village and industry: over half an hour the mood turns to threat,
+// recovers and calms again, every event sound plays, and the machinery
+// runs.
 func TestSimulationPlaysForestProductionSounds(t *testing.T) {
 	repo := os.DirFS(filepath.Join("..", ".."))
 	m, err := mapping.Load(repo, "mappings/simulate.yaml")
@@ -52,7 +58,7 @@ func TestSimulationPlaysForestProductionSounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := &tally{sounds: map[string]int{}, visited: map[string]bool{}}
+	out := &tally{sounds: map[string]int{}, loops: map[string]float64{}, visited: map[string]bool{}}
 	engine := theme.NewEngineWithSeed(forest, out, 1)
 	start := time.Unix(1_000_000, 0)
 	vc := clock.NewVirtual(start)
@@ -76,9 +82,16 @@ func TestSimulationPlaysForestProductionSounds(t *testing.T) {
 	for _, sound := range []string{
 		"crows", "grass", "raven", "magpies", "chime", "frogs",
 		"creaking-branch", "tawny-owl", "blackbird-alarm",
+		"hand-bell", "footsteps", "pen", "woodblock", "knocking",
+		"steam", "clank", "buzzer",
 	} {
 		if out.sounds[sound] == 0 {
 			t.Errorf("%s never played", sound)
+		}
+	}
+	for _, loop := range []string{"machinery-hum", "hammering"} {
+		if out.loops[loop] == 0 {
+			t.Errorf("%s never played", loop)
 		}
 	}
 	t.Logf("sounds in 30 minutes: %v", out.sounds)

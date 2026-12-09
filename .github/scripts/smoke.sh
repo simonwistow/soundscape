@@ -31,6 +31,7 @@ for theme in themes/*/theme.yaml; do
       apache) set -- --source file:access.log ;;
       pcap) set -- --source file:capture.pcap ;;
       incidents) set -- --source sentry --source betterstack ;;
+      all) set -- --source sentry --source betterstack --source jira --source github ;;
       *) set -- --source "$name" ;;
     esac
     "$bin" validate "$@" --mappings "$mapping" "$theme"

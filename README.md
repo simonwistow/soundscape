@@ -382,7 +382,8 @@ started. A source that can't poll for over an hour misses what happened meanwhil
   row) and `webhooks_received` (authenticated deliveries per second, retries included).
 
 `mappings/jira.yaml` plays status changes as `activity`, comments as `flow`, open SLA breaches as
-`trouble` and new issues as `quirks`. Its ranges are placeholders.
+`trouble` and new issues as `quirks`. Its ranges are placeholders. It also binds the forest's
+[village workshop](#village-and-industry), one sound per issue event.
 
 ### GitHub Actions
 
@@ -458,7 +459,7 @@ with backoff of up to five minutes. Later failures keep the last good values.
 
 `mappings/github.yaml` plays runs in progress as `activity`, queued runs as `flow`, red branches
 as `trouble` and failed runs as `quirks`. Any red branch is full `trouble`. Its other ranges are
-placeholders.
+placeholders. It also binds the forest's [distant industry](#village-and-industry).
 
 ### Replaying recordings
 
@@ -546,9 +547,11 @@ incident at high speed may only start one:
 `--source` can be given more than once, to hear several sources together, such as Sentry's errors
 and Better Stack's incidents. Each source's metrics then reach the mapping prefixed with its kind
 and a dot, so `errors` becomes `sentry.errors` and `incidents_open_acknowledged` becomes
-`betterstack.incidents_open_acknowledged`. Several sources need `--mappings`. One is bundled,
+`betterstack.incidents_open_acknowledged`. Several sources need `--mappings`. Two are bundled:
 `mappings/incidents.yaml`, for Sentry and Better Stack together (see
-[Production sounds](#production-sounds)); for anything else, write your own like the example below:
+[Production sounds](#production-sounds)), and `mappings/all.yaml`, which adds Jira and GitHub
+Actions (see [Village and industry](#village-and-industry)). For anything else, write your own
+like the example below:
 
     go run ./cmd/soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
       --mappings incidents
@@ -698,11 +701,52 @@ for each. To hear it once, bind `outages` to one source's metric:
 These inputs are optional: the forest lists them under `optional_inputs`, so a mapping may leave
 them out. A sound on an unbound input stays silent, and the mood is silent while `threat` is
 unbound. The other bundled mappings (apache, fastly, github, jira, pcap, prometheus, wikipedia)
-bind none of them, so the forest sounds as it always has with them. `mappings/simulate.yaml` binds them all, so
-the beds and every sound can be heard with no data source: the simulation holds an incident open
-for four minutes in every twenty, from five minutes in, and the event sounds come in clusters at
-the tops of its cycles. `soundscape validate` and the startup warning only check a theme's
-required inputs.
+bind none of them, so the forest sounds as it always has with them. `mappings/simulate.yaml` and
+`mappings/all.yaml` bind them all. With simulate, the beds and every sound can be heard with no
+data source: the simulation holds an incident open for four minutes in every twenty, from five
+minutes in, and the event sounds come in clusters at the tops of its cycles. `soundscape validate`
+and the startup warning only check a theme's required inputs.
+
+### Village and industry
+
+Further off than the forest's own sounds, a village workshop plays Jira's tickets and distant
+industry plays CI builds. Each is a layer of optional inputs, so it stays silent unless a mapping
+binds it:
+
+| Input | Forest | `jira.yaml` / `github.yaml` |
+|---|---|---|
+| `tickets_new` | a hand bell | `issues_created` |
+| `tickets_moved` | footsteps on a wooden floor | `issues_transitioned` |
+| `tickets_commented` | a pen scratching | `issues_commented` |
+| `tickets_resolved` | a soft woodblock tap | `issues_resolved` |
+| `sla_breaches` | urgent knocking at a door | `sla_breached` |
+| `builds_running` | machinery humming and a hammer on an anvil, louder as more run | `runs_in_progress` + `runs_queued`, scaled to 6 |
+| `builds_passed` | a short hiss of steam | `runs_succeeded` |
+| `builds_failed` | a metal clank | `runs_failed` |
+| `main_red` | a factory buzzer, about once in twenty seconds while red | `branches_red` |
+
+The ticket and build events are one sound to one event, as the production sounds are. The
+machinery is two loops, whose gain follows `builds_running`. `main_red` takes the count of red
+branches with no `normalise`, so any red branch clamps it to 1, and the buzzer keeps sounding
+until every watched branch is green again.
+
+Distance is quieter playing and a duller sound. The village plays at velocities of 0.5 or less,
+and the industry at 0.4 or less. Their recordings have a gentle low-pass baked in: about 2.5 kHz
+for the village and 1.2 kHz for the industry. The engine itself has no distance setting.
+
+`mappings/all.yaml` plays all four sources together, for the whole scene: the forest's production
+sounds and mood from Sentry and Better Stack, as in `incidents.yaml`, the village from Jira and
+the industry from GitHub Actions:
+
+    soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
+      --source jira:acme.atlassian.net,projects=OPS+SUP,listen=:8789 \
+      --source github:acme,repos=api+web,listen=:8790 \
+      --mappings all --theme forest --output stream
+
+Each source needs its own token and, with `listen=`, its own webhook secret; see its section
+above. `mappings/jira.yaml` and `mappings/github.yaml` bind their layer on their own, and
+`mappings/simulate.yaml` binds both, so they can be heard with no data source. The other bundled
+mappings leave them out.
 
 ### Built-in themes and mappings
 
@@ -712,7 +756,7 @@ inside it, so it plays with nothing beside it, from any directory:
     go build -tags embed -o soundscape ./cmd/soundscape
     go install -tags embed github.com/simonwistow/soundscape/cmd/soundscape@latest
 
-That adds about 15 MB to it. A name is still looked for on disk first, and only then among the
+That adds about 18 MB to it. A name is still looked for on disk first, and only then among the
 built-in ones, so a copy on disk takes over: run from a checkout, it plays the files you can see
 and edit. A path is always read from disk.
 

@@ -33,6 +33,33 @@ func TestMappingLoadsAndValidates(t *testing.T) {
 	}
 }
 
+// The mapping binds the forest's village one event to one sound: no
+// smoothing and no normalise, so a rate of events a second is the
+// sound's rate.
+func TestMappingBindsVillage(t *testing.T) {
+	m, err := mapping.Load(os.DirFS("../.."), "mappings/jira.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, metric := range map[string]string{
+		"tickets_new":       "issues_created",
+		"tickets_moved":     "issues_transitioned",
+		"tickets_commented": "issues_commented",
+		"tickets_resolved":  "issues_resolved",
+		"sla_breaches":      "sla_breached",
+	} {
+		in, ok := m.Inputs[name]
+		switch {
+		case !ok:
+			t.Errorf("jira.yaml doesn't bind %s", name)
+		case !slices.Equal(in.MetricNames(), []string{metric}):
+			t.Errorf("%s binds %v, want %s", name, in.MetricNames(), metric)
+		case in.Smoothing > 1 || in.Normalise != nil:
+			t.Errorf("%s has smoothing %v and normalise %v, want neither", name, in.Smoothing, in.Normalise)
+		}
+	}
+}
+
 // Every name in Metrics is described in the package doc.
 func TestMetricsAreDocumented(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "jira.go", nil, parser.ParseComments|parser.PackageClauseOnly)

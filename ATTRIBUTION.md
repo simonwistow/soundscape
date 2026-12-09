@@ -30,6 +30,16 @@ changes the underlying recording's character.
 | `owl` | [Tawny owl hooting](https://freesound.org/people/Patrick_Corra/sounds/745208/) (Freesound, from its high-quality MP3 preview) | Patrick Corrà | CC0 |
 | `blackbird-alarm` | [Blackbird (alarm calls)](https://freesound.org/people/claraluzia/sounds/751139/) (Freesound, from its high-quality MP3 preview) | claraluzia | CC0 |
 | `bed-calm`, `bed-threat`, `bed-recovering` | [Music loop variations](https://opengameart.org/content/music-loop-variations) (OpenGameArt, `loops.zip`: `level1-step1.wav`, `level1-step2-evil.wav` and `level1-step2.wav`) | obscure music | CC0 |
+| `hand-bell` | [BELLHand_Ringing Small Hand Bell_HvD_OwSFX](https://freesound.org/people/Hano_van_Dalen/sounds/767307/) (Freesound, from its high-quality MP3 preview) | Hano_van_Dalen | CC0 |
+| `footsteps` | [Footsteps on Wooden Floor.aif](https://freesound.org/people/ftpalad/sounds/119914/) (Freesound, from its high-quality MP3 preview) | ftpalad | CC0 |
+| `pen` | [Pen and Paper Writing](https://freesound.org/people/redsedona/sounds/540567/) (Freesound, from its high-quality MP3 preview) | redsedona | CC0 |
+| `woodblock` | [Woodblock-soft.wav](https://freesound.org/people/hollandm/sounds/692828/) (Freesound, from its high-quality MP3 preview) | hollandm | CC0 |
+| `knocking` | [Door Knock - with urgency.wav](https://freesound.org/people/FreqMan/sounds/144510/) (Freesound, from its high-quality MP3 preview) | FreqMan | CC0 |
+| `machinery-hum` | [Industrial Factory/Fans Loop](https://freesound.org/people/IanStarGem/sounds/271096/) (Freesound, from its high-quality MP3 preview) | IanStarGem | CC0 |
+| `hammering` | [Hammer hitting an anvil](https://freesound.org/people/draftcraft/sounds/434339/) (Freesound, from its high-quality MP3 preview) | draftcraft | CC0 |
+| `steam` | [Steam/hiss](https://freesound.org/people/wubitog/sounds/234782/) (Freesound, from its high-quality MP3 preview) | wubitog | CC0 |
+| `clank` | [Metallic Clank 4.wav](https://freesound.org/people/HenKonen/sounds/682151/) (Freesound, from its high-quality MP3 preview) | HenKonen | CC0 |
+| `buzzer` | [Factory Warning Buzzer](https://freesound.org/people/qubodup/sounds/832414/) (Freesound, from its high-quality MP3 preview), cut from [22 Ton Bridge Crane (up down horn and move)](https://freesound.org/people/AstraPLanetshine/sounds/832356/) | qubodup, from AstraPLanetshine | CC0 (both) |
 
 The thunder claps were given 4-8 dB of gain into a limiter, to even them out and carry over the
 rain.
@@ -39,6 +49,18 @@ macOS's `afconvert`. Each variant is one call, rustle or croak, cut from the rec
 fades and brought to a similar loudness. The three raven croaks have a gentle high-pass under
 them, to thin out the hot springs bubbling behind the bird; the magpie phrases come from early in
 its recording, before the cat and the carrion crow.
+
+The village sounds (`hand-bell` to `knocking`) were downmixed to mono and converted with
+`afconvert` in the same way. Each variant is one ring, a few steps, a stroke of the pen, a tap or
+a run of knocks. They were given a gentle low-pass, at about 2.5 kHz (4 kHz for the pen, which
+is mostly high frequencies), so they sound further off than the forest, and brought to a similar
+loudness.
+
+The industry sounds (`machinery-hum` to `buzzer`) were made the same way, with a stronger
+low-pass, at about 1.2 kHz, as they are further off. The hum and the hammering are loops: the
+hum is 6.2 seconds of its recording, and the hammering is four blows, 6.5 seconds. Each loop
+crossfades its last moments into the recording just before its start, so it runs on without a
+click.
 
 The three music beds are the left channel of each loop, cut to exactly four bars at 100 BPM
 (423,360 frames), so they repeat on a bar line. Each fades in and out over 3 ms at the loop point

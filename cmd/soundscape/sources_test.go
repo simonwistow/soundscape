@@ -11,6 +11,8 @@ import (
 
 	"github.com/simonwistow/soundscape/internal/assets"
 	"github.com/simonwistow/soundscape/internal/betterstack"
+	"github.com/simonwistow/soundscape/internal/github"
+	"github.com/simonwistow/soundscape/internal/jira"
 	"github.com/simonwistow/soundscape/internal/mapping"
 	"github.com/simonwistow/soundscape/internal/sentry"
 	"github.com/simonwistow/soundscape/internal/source"
@@ -220,8 +222,15 @@ func TestWarnUnboundNamesOnlyRequiredInputs(t *testing.T) {
 	}
 }
 
+// layerInputs are the forest's inputs for Jira's village and the CI
+// industry, which mappings without those sources leave unbound.
+var layerInputs = []string{
+	"tickets_new", "tickets_moved", "tickets_commented", "tickets_resolved", "sla_breaches",
+	"builds_running", "builds_passed", "builds_failed", "main_red",
+}
+
 // mappings/incidents.yaml plays sentry and betterstack together, and
-// binds every input the forest has.
+// binds every input the forest has but its village's and industry's.
 func TestIncidentsMapping(t *testing.T) {
 	repo := os.DirFS(filepath.Join("..", ".."))
 	m, err := mapping.Load(repo, "mappings/incidents.yaml")
@@ -247,7 +256,43 @@ func TestIncidentsMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if missing := mapping.Unbound(m, theme.Inputs(forest)); len(missing) > 0 {
+	want := slices.DeleteFunc(theme.Inputs(forest), func(in string) bool { return slices.Contains(layerInputs, in) })
+	if missing := mapping.Unbound(m, want); len(missing) > 0 {
 		t.Errorf("incidents.yaml leaves the forest's %v unbound", missing)
+	}
+}
+
+// mappings/all.yaml plays sentry, betterstack, jira and github together,
+// and binds every input the forest has.
+func TestAllMapping(t *testing.T) {
+	repo := os.DirFS(filepath.Join("..", ".."))
+	m, err := mapping.Load(repo, "mappings/all.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range mapping.Validate(m) {
+		t.Errorf("all.yaml: %v", e)
+	}
+	for _, e := range mapping.CheckSources(m, []string{"sentry", "betterstack", "jira", "github"}) {
+		t.Errorf("all.yaml: %v", e)
+	}
+	emits := map[string][]string{
+		"sentry": sentry.Metrics, "betterstack": betterstack.Metrics,
+		"jira": jira.Metrics, "github": github.Metrics,
+	}
+	for name, in := range m.Inputs {
+		for _, metric := range in.MetricNames() {
+			kind, bare, _ := strings.Cut(metric, ".")
+			if !slices.Contains(emits[kind], bare) {
+				t.Errorf("%s binds %s, which the %s source doesn't emit", name, metric, kind)
+			}
+		}
+	}
+	forest, err := theme.Load(repo, "themes/forest/theme.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing := mapping.Unbound(m, theme.Inputs(forest)); len(missing) > 0 {
+		t.Errorf("all.yaml leaves the forest's %v unbound", missing)
 	}
 }

@@ -11,6 +11,10 @@
 # anyway. Each event input takes the top of one simulated metric's cycle,
 # with normalise's min as the threshold, so each sound comes in occasional
 # clusters rather than all the time.
+#
+# It binds the forest's village and industry too. The machinery follows
+# the requests, and the buzzer sounds while the simulated incident is
+# open, as if it had turned a main branch red.
 
 inputs:
   activity:
@@ -82,3 +86,49 @@ inputs:
     metric: resp_body_bytes
     smoothing: 1
     normalise: { min: 60000000, max: 1000000000 }
+
+  # The forest's village.
+  tickets_new:
+    metric: all_status_4xx
+    smoothing: 1
+    normalise: { min: 3.5, max: 20 }
+
+  tickets_moved:
+    metric: requests
+    smoothing: 1
+    normalise: { min: 7000, max: 200000 }
+
+  tickets_commented:
+    metric: resp_body_bytes
+    smoothing: 1
+    normalise: { min: 60000000, max: 1000000000 }
+
+  tickets_resolved:
+    metric: all_status_4xx
+    smoothing: 1
+    normalise: { min: 3.8, max: 10 }
+
+  sla_breaches:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 10, max: 100 }
+
+  # The forest's industry.
+  builds_running:
+    metric: requests
+    smoothing: 8
+    normalise: { min: 50, max: 9050 }
+
+  builds_passed:
+    metric: requests
+    smoothing: 1
+    normalise: { min: 8000, max: 200000 }
+
+  builds_failed:
+    metric: errors
+    smoothing: 1
+    normalise: { min: 10.5, max: 30 }
+
+  main_red:
+    metric: incidents
+    smoothing: 1
