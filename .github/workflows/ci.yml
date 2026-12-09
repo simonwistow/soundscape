@@ -59,7 +59,7 @@ jobs:
       - name: build
         env:
           CGO_ENABLED: "0"
-        run: go build -tags nooto,nobetterstack,nofastly,nohue,nomidi,noosc,noprometheus,norecord,nosentry,notelemetry,nowikipedia -o soundscape ./cmd/soundscape
+        run: go build -tags nooto,nobetterstack,nofastly,nohue,nomidi,noosc,noprometheus,norecord,nosentry,nostream,notelemetry,nowikipedia -o soundscape ./cmd/soundscape
       - name: run
         run: |
           ./soundscape version

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/simonwistow/soundscape/internal/audio"
+	"github.com/simonwistow/soundscape/internal/mp3"
 )
 
 // Formats lists the file extensions Create understands.
@@ -54,15 +55,15 @@ func parse(path string, sampleRate int, options map[string]string) (ext string, 
 		return ext, 0, nil
 
 	case ".mp3":
-		bitrate = DefaultMP3Bitrate
+		bitrate = mp3.DefaultBitrate
 		if b, ok := options["bitrate"]; ok {
 			bitrate, err = strconv.Atoi(strings.TrimSuffix(strings.ToLower(b), "k"))
 			if err != nil {
 				return "", 0, fmt.Errorf("%s: bitrate %q isn't a number of kbps", path, b)
 			}
 		}
-		if err := checkMP3(path, sampleRate, bitrate); err != nil {
-			return "", 0, err
+		if err := mp3.Check(sampleRate, bitrate); err != nil {
+			return "", 0, fmt.Errorf("%s: %w", path, err)
 		}
 		return ext, bitrate, nil
 

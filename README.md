@@ -402,6 +402,7 @@ that builds without their dependencies:
 | `nomidi` | the `midi`, `midi-virtual` and `midi-file` outputs and `soundscape midi` (RtMidi, through cgo) |
 | `noosc` | the `osc` output |
 | `norecord` | the `file` output, recording WAV and MP3 |
+| `nostream` | the `stream` output |
 | `notelemetry` | the `file` source and the `telemetry` output |
 | `nobetterstack`, `nofastly`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
 
@@ -432,6 +433,7 @@ than once to send it to several places at once:
 |---|---|
 | `speakers[:backend=NAME]` | plays sample sounds, and note sounds with `--soundfont`, through the audio device |
 | `file:PATH[,bitrate=KBPS]` | records what the speakers would play to a `.wav` or `.mp3` file |
+| `stream[:ADDR][,sonos=IP][,bitrate=KBPS]` | serves what the speakers would play as an MP3 stream on the LAN, for Sonos or any internet-radio player (see [Streaming](#streaming)) |
 | `midi:PORT` | sends note and cc sounds to a MIDI port, live |
 | `midi-virtual:NAME` | creates a virtual MIDI port and sends note and cc sounds to it, live |
 | `midi-file:PATH` | writes note and cc sounds to a Standard MIDI File |
@@ -479,6 +481,50 @@ clock: it renders as fast as it can, about a hundred times real time for the for
 With `--seed`, a render comes out the same, to the bit, every time. A recording that doesn't
 loop renders to its end without a `--duration`. With a live source (Fastly,
 Prometheus, Wikipedia) or a live output, `--duration` runs in real time and then stops.
+
+## Streaming
+
+`stream` serves the soundscape as an endless MP3 stream over HTTP, as an internet radio station
+does. A Sonos system, or any player on the same network, can play it. Only the soundscape goes
+into the stream, not the machine's other sounds. Give `--output stream` on its own, without
+`speakers`, to hear it only on the player:
+
+    go run ./cmd/soundscape --theme forest --output stream
+
+It listens on port 8000 and logs the URL to give the player, at the machine's address on the LAN:
+
+    streaming at http://192.168.1.10:8000/stream.mp3 (for Sonos: x-rincon-mp3radio://192.168.1.10:8000/stream.mp3)
+
+Try it first with VLC (Open Network Stream) or `ffplay http://192.168.1.10:8000/stream.mp3`. The
+`x-rincon-mp3radio://` form tells a Sonos speaker to play the URL as a radio station, which never
+ends, rather than as a track.
+
+`sonos=IP` tells that Sonos speaker to play the stream, so no app is needed:
+
+    go run ./cmd/soundscape --theme forest --output stream:sonos=192.168.1.20
+
+The Sonos app shows each speaker's IP address on the system's About page. soundscape asks the
+speaker over UPnP, on port 1400, as soon as the stream is up, and logs whether it took it. If
+the speaker is grouped with others, give the IP of the group's coordinator, the speaker that
+leads the group: the others refuse with UPnP error 800. If the speaker refuses for any reason,
+the stream carries on, and the logged URL can still be given to a player by hand. Stopping
+soundscape ends the stream, and the speaker stops with it.
+
+`stream:9000` listens on another port, and `stream:192.168.1.10:8000` on one address only. Give
+the address on a machine with a VPN or several networks, as the one soundscape picks may not be
+the one the player can reach. MP3 is 256 kbps unless the `bitrate` option says otherwise
+(`stream:bitrate=192`). Players buffer a few seconds, so the stream lags the speakers.
+
+Up to eight players can listen at once. A player that falls more than about eight seconds
+behind is dropped, so it never holds up the soundscape. Anyone on the LAN can listen: there's
+no password.
+
+On macOS, the first run asks whether to accept incoming connections. Allow it, or players can't
+connect. `go run` builds a new binary each time, so it can ask again; `go build` once to avoid
+that.
+
+A theme with no sample sounds needs `--soundfont`: without it there's no mix, so nothing is
+streamed and no URL is logged.
 
 ## MIDI
 
@@ -649,7 +695,9 @@ real recordings are ready:
     internal/audio       the mixer: sources (sampler, synth) into sinks (speakers, files)
     internal/audio/oto   the speakers' default backend, oto
     internal/audio/malgo the speakers' miniaudio backend, built with -tags malgo
+    internal/mp3         MP3 encoding, with shine
     internal/record      WAV and MP3 file sinks
+    internal/stream      the MP3 stream sink, an HTTP server for players on the LAN
     internal/clock       real and virtual clocks, for live runs and fast renders
     internal/render      faster-than-real-time rendering on a virtual clock
     internal/synth       SoundFont output backend

@@ -20,7 +20,7 @@ func TestEverySourceAndOutputIsRegistered(t *testing.T) {
 	if got, want := source.Kinds(), []string{"betterstack", "fastly", "file", "prometheus", "sentry", "simulate", "wikipedia"}; !slices.Equal(got, want) {
 		t.Errorf("--source kinds are %q, want %q", got, want)
 	}
-	want := []string{"console", "file", "lights", "midi", "midi-file", "midi-virtual", "osc", "speakers", "telemetry"}
+	want := []string{"console", "file", "lights", "midi", "midi-file", "midi-virtual", "osc", "speakers", "stream", "telemetry"}
 	if got := output.Kinds(); !slices.Equal(got, want) {
 		t.Errorf("--output kinds are %q, want %q", got, want)
 	}
