@@ -8,8 +8,11 @@ Data flows source -> mapping -> theme:
 
 * A `source.Source` (`internal/source`, `internal/wikipedia`, `internal/prometheus`,
   `internal/fastly`, `internal/sentry`,
-  `internal/betterstack`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
+  `internal/betterstack`, `internal/jira`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
   log and retry transient failures themselves rather than returning them.
+* `internal/jira` is shaped like `internal/betterstack`: a seeding first poll, a poll loop with
+  backoff, a one-second emit ticker and an optional webhook server. Its issue events come from
+  polls or, with `listen=`, from webhooks alone, never both; see its package doc.
 * With several `--source`s, `source.Merge` runs them as one source. It prefixes each metric with
   its source's name (`sentry.errors`), and emits a tick once every source that has ticked has
   ticked again, or after a two-second wait. It isn't a `Stepper`, so several sources never render

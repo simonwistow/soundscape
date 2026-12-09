@@ -59,13 +59,13 @@ jobs:
       - name: build
         env:
           CGO_ENABLED: "0"
-        run: go build -tags nooto,nobetterstack,nofastly,nohue,nomidi,noosc,noprometheus,norecord,nosentry,nostream,notelemetry,nowikipedia -o soundscape ./cmd/soundscape
+        run: go build -tags nooto,nobetterstack,nofastly,nohue,nojira,nomidi,noosc,noprometheus,norecord,nosentry,nostream,notelemetry,nowikipedia -o soundscape ./cmd/soundscape
       - name: run
         run: |
           ./soundscape version
           # Without fastly, FASTLY_SERVICE_ID mustn't make it the default.
           FASTLY_SERVICE_ID=x ./soundscape --duration 1m --output console > /dev/null
-          if ./soundscape help | grep -Eq 'fastly|sentry|betterstack|soundscape hue'; then
+          if ./soundscape help | grep -Eq 'fastly|sentry|betterstack|jira|soundscape hue'; then
             echo "soundscape help lists a part the tags left out:"
             ./soundscape help
             exit 1
