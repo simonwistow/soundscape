@@ -246,3 +246,23 @@ func TestInputMetricNames(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSources(t *testing.T) {
+	names := []string{"sentry", "betterstack"}
+	in := func(i Input) Mapping { return Mapping{Inputs: map[string]Input{"activity": i}} }
+	for _, tc := range []struct {
+		name string
+		m    Mapping
+		want string
+	}{
+		{"prefixed", in(Input{Metric: "sentry.errors"}), ""},
+		{"prefixed list", in(Input{Metrics: []string{"sentry.a", "betterstack.b"}, Combine: "max"}), ""},
+		{"unprefixed", in(Input{Metric: "errors"}), "activity: metric errors has no source prefix (want one of sentry., betterstack.)"},
+		{"unknown prefix", in(Input{Metric: "fastly.requests"}), "metric fastly.requests has no source prefix"},
+		{"one bad entry", in(Input{Metrics: []string{"sentry.a", "b"}, Combine: "max"}), "metric b has no source prefix"},
+		{"query", in(Input{Query: "up"}), "activity: several sources need metrics, not a query"},
+		{"bare prefix", in(Input{Metric: "sentry."}), "metric sentry. has no source prefix"},
+	} {
+		expect(t, tc.name, CheckSources(tc.m, names), tc.want)
+	}
+}

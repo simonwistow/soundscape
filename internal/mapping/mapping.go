@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +163,33 @@ func CheckSource(m Mapping, k source.Kind) []error {
 			errs = append(errs, fmt.Errorf("%s: the %s source needs a query, not a metric", name, k.Name))
 		case k.Reads == source.Metrics && in.Query != "":
 			errs = append(errs, fmt.Errorf("%s: the %s source needs a metric, not a query", name, k.Name))
+		}
+	}
+	return errs
+}
+
+// CheckSources reports what keeps a mapping from working with several
+// sources at once, by their names: each metric has to start with one of
+// them and a dot (sentry.errors), as source.Merge names them, and none of
+// the sources runs queries.
+func CheckSources(m Mapping, names []string) []error {
+	prefixes := make([]string, len(names))
+	for i, n := range names {
+		prefixes[i] = n + "."
+	}
+	var errs []error
+	for _, name := range m.InputNames() {
+		in := m.Inputs[name]
+		if in.Query != "" {
+			errs = append(errs, fmt.Errorf("%s: several sources need metrics, not a query", name))
+		}
+		for _, metric := range in.MetricNames() {
+			if !slices.ContainsFunc(prefixes, func(p string) bool {
+				return strings.HasPrefix(metric, p) && len(metric) > len(p)
+			}) {
+				errs = append(errs, fmt.Errorf("%s: metric %s has no source prefix (want one of %s)",
+					name, metric, strings.Join(prefixes, ", ")))
+			}
 		}
 	}
 	return errs

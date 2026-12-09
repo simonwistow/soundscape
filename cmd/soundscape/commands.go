@@ -19,7 +19,7 @@ import (
 // register themselves from the packages they belong to.
 func init() {
 	cli.Register(cli.Command{
-		Name: "validate", Args: "[--source SOURCE] [--mappings MAPPING] [--lights FILE] THEME",
+		Name: "validate", Args: "[--source SOURCE ...] [--mappings MAPPING] [--lights FILE] THEME",
 		Summary: "check a theme, and the mapping or lights file it would play with",
 		Run:     runValidate,
 	})
@@ -70,15 +70,16 @@ func noArgs(name string, run func() error) func([]string) error {
 	}
 }
 
-// runValidate implements `soundscape validate [--source S] [--mappings M]
-// [--lights FILE] <theme>`: load the theme, by name or path, and report
+// runValidate implements `soundscape validate [--source S ...] [--mappings
+// M] [--lights FILE] <theme>`: load the theme, by name or path, and report
 // every problem theme.Validate finds, plus, with --source or --mappings,
-// the mapping's own problems, whether it suits the source, and any theme
+// the mapping's own problems, whether it suits the sources, and any theme
 // inputs it leaves unbound, and with --lights, the lights file's. The
 // mapping is picked as for a run. Fails if anything is found.
 func runValidate(args []string) error {
 	fs := cli.FlagSet("validate")
-	sourceFlag := fs.String("source", "", "also check the mapping for this source against the theme")
+	var sources stringList
+	fs.Var(&sources, "source", "also check the mapping for this source against the theme; repeat for several")
 	mappingsFlag := fs.String("mappings", "", "also check this mapping (a name or a path) against the theme")
 	lightsFlag := fs.String("lights", "", "also check this lights file against the theme")
 	if err := checkRemovedFlags(args); err != nil {
@@ -103,15 +104,13 @@ func runValidate(args []string) error {
 	issues := theme.Validate(th)
 	var checkedMapping mapping.Mapping
 
-	if *sourceFlag != "" || *mappingsFlag != "" {
+	if len(sources) > 0 || *mappingsFlag != "" {
 		var mappingFile assets.File
-		kind := ""
-		if *sourceFlag != "" {
-			spec, f, err := pickSource(*sourceFlag, *mappingsFlag)
-			if err != nil {
+		var named []source.Named
+		if len(sources) > 0 {
+			if named, mappingFile, err = pickSources(sources, *mappingsFlag); err != nil {
 				return err
 			}
-			mappingFile, kind = f, spec.Kind
 		} else if mappingFile, err = assets.Mapping(*mappingsFlag); err != nil {
 			return err
 		}
@@ -123,10 +122,8 @@ func runValidate(args []string) error {
 		for _, issue := range mapping.Validate(m) {
 			issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 		}
-		if k, ok := source.Lookup(kind); ok {
-			for _, issue := range mapping.CheckSource(m, k) {
-				issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
-			}
+		for _, issue := range checkMappingSources(m, named) {
+			issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 		}
 		checkedMapping = m
 		for _, name := range mapping.Unbound(m, theme.Inputs(th)) {

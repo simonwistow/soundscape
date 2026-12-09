@@ -8,7 +8,8 @@
 //
 // The target runs from the first colon to the first comma, so it can hold
 // colons (host:port, URLs, ALSA port names) but not commas. A kind that
-// takes no target can still take options straight after the colon.
+// takes no target can still take options straight after the colon. A Set
+// may also have Common options, which every kind takes.
 package spec
 
 import (
@@ -65,6 +66,10 @@ type Set struct {
 	Flag  string // e.g. "--output", for messages
 	Noun  string // e.g. "output"
 	Kinds []Kind
+	// Common are options every kind takes, besides its own, such as a
+	// source's name=. CommonHelp says what they're for.
+	Common     []string
+	CommonHelp string
 }
 
 // Names returns the kinds' names, for messages.
@@ -99,6 +104,13 @@ func (s Set) Help() string {
 			fmt.Fprintf(&b, "\n      %s", k.More())
 		}
 	}
+	if len(s.Common) > 0 {
+		form := "any " + s.Noun
+		for _, o := range s.Common {
+			form += "[," + o + "=...]"
+		}
+		fmt.Fprintf(&b, "\n  %s\n      %s", form, s.CommonHelp)
+	}
 	return b.String()
 }
 
@@ -120,9 +132,10 @@ func (s Set) Parse(v string) (Spec, error) {
 		parts = strings.Split(rest, ",")
 	}
 	spec := Spec{Kind: name}
+	options := append(slices.Clip(k.Options), s.Common...)
 
 	// Does the first part name the target, or is it already an option?
-	if k.Target != "" && len(parts) > 0 && !(k.OptionalTarget && isOption(parts[0], k.Options)) {
+	if k.Target != "" && len(parts) > 0 && !(k.OptionalTarget && isOption(parts[0], options)) {
 		spec.Target, parts = parts[0], parts[1:]
 	}
 	if k.Target != "" && !k.OptionalTarget && spec.Target == "" {
@@ -132,16 +145,16 @@ func (s Set) Parse(v string) (Spec, error) {
 	for _, opt := range parts {
 		key, value, ok := strings.Cut(opt, "=")
 		if !ok || key == "" {
-			if len(k.Options) == 0 && k.Target == "" {
+			if len(options) == 0 && k.Target == "" {
 				return fail("%s takes no target or options", name)
 			}
 			return fail("option %q isn't key=value", opt)
 		}
-		if !slices.Contains(k.Options, key) {
-			if len(k.Options) == 0 {
+		if !slices.Contains(options, key) {
+			if len(options) == 0 {
 				return fail("%s takes no options", name)
 			}
-			return fail("unknown option %q for %s (want %s)", key, name, strings.Join(k.Options, ", "))
+			return fail("unknown option %q for %s (want %s)", key, name, strings.Join(options, ", "))
 		}
 		if _, dup := spec.Options[key]; dup {
 			return fail("option %q given twice", key)

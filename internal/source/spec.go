@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,6 +13,10 @@ import (
 // fastly:service=SID or file:monday.jsonl,loop=true (see package spec for
 // the syntax).
 type Spec = spec.Spec
+
+// nameOption names a source, to prefix its metrics when there are
+// several. Every kind takes it.
+const nameOption = "name"
 
 // Reads says whether a kind of source reads a mapping's metrics, runs its
 // queries, or either.
@@ -66,7 +71,11 @@ func Lookup(name string) (Kind, bool) {
 
 // set is the registered kinds, sorted, for parsing and help.
 func set() spec.Set {
-	s := spec.Set{Flag: "--source", Noun: "source"}
+	s := spec.Set{
+		Flag: "--source", Noun: "source",
+		Common:     []string{nameOption},
+		CommonHelp: "names a source, to prefix its metrics when there are several (NAME.metric); it defaults to the kind, so two of one kind need one each",
+	}
 	for _, name := range Kinds() {
 		s.Kinds = append(s.Kinds, kinds[name].Kind)
 	}
@@ -88,6 +97,59 @@ func Help() string { return set().Help() }
 
 // ParseSpec parses one --source value, or a mapping's source:.
 func ParseSpec(s string) (Spec, error) { return set().Parse(s) }
+
+// Named is one --source of several, with the name that prefixes its
+// metrics: its name= option, else its kind.
+type Named struct {
+	Name string
+	Spec Spec
+}
+
+// validName is what a name= may be. A dot would be ambiguous, since it
+// joins a source's name to its metrics' (sentry.errors).
+var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// ParseSpecs parses every --source value and names each one. name= is
+// taken out of the spec, so the source itself never sees it. Two sources
+// can't share a name, so two of one kind each need a name=.
+func ParseSpecs(values []string) ([]Named, error) {
+	var named []Named
+	explicit := map[string]bool{}
+	for _, v := range values {
+		s, err := ParseSpec(v)
+		if err != nil {
+			return nil, err
+		}
+		name, ok := s.Options[nameOption]
+		if ok {
+			if !validName.MatchString(name) {
+				return nil, fmt.Errorf("--source %s: name=%q: want lower-case letters, digits, - or _, starting with a letter", v, name)
+			}
+			delete(s.Options, nameOption)
+			if len(s.Options) == 0 {
+				s.Options = nil
+			}
+		} else {
+			name = s.Kind
+		}
+		for _, n := range named {
+			if n.Name != name {
+				continue
+			}
+			if !ok && !explicit[name] {
+				sep := ","
+				if !strings.Contains(v, ":") {
+					sep = ":"
+				}
+				return nil, fmt.Errorf("two %s sources: give each a name=, e.g. %s%sname=NAME", s.Kind, v, sep)
+			}
+			return nil, fmt.Errorf("two sources are named %q", name)
+		}
+		explicit[name] = ok
+		named = append(named, Named{Name: name, Spec: s})
+	}
+	return named, nil
+}
 
 // Open opens the source a spec names.
 func Open(s Spec, env Env) (Source, error) {

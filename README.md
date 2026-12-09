@@ -329,6 +329,48 @@ incident at high speed may only start one:
 
     go run ./cmd/soundscape --source file:access.log,speed=60 --output file:day.mp3
 
+### Several sources
+
+`--source` can be given more than once, to hear several sources together, such as Sentry's errors
+and Better Stack's incidents. Each source's metrics then reach the mapping prefixed with its kind
+and a dot, so `errors` becomes `sentry.errors` and `incidents_open_acknowledged` becomes
+`betterstack.incidents_open_acknowledged`. No mapping is bundled for several sources, so
+`--mappings` has to name your own, such as `incidents.yaml` written like the example below:
+
+    go run ./cmd/soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
+      --mappings ./incidents.yaml
+
+A mapping input can combine several metrics into one with `metrics:` and `combine: max` or `sum`.
+They're combined before `smoothing` and `normalise`, and a metric a tick lacks counts as 0:
+
+    inputs:
+      trouble:
+        metrics: [sentry.alerts_critical, betterstack.incidents_open_unacknowledged]
+        combine: max
+      quirks:
+        metric: sentry.issues_new
+        normalise: { min: 0, max: 0.2 }
+
+`metrics:` works with a single source too, without the prefixes.
+
+* Every source takes `name=`, which replaces the kind in the prefix. Two sources of one kind need
+  one each, such as `--source sentry:acme,name=prod --source sentry:acme,name=staging,project=web`.
+  Names are lower-case letters, digits, `-` and `_`. With one source, `name=` changes nothing and
+  metrics aren't prefixed, so every mapping and command line from before still works.
+* `--token` is refused with several sources. Each reads its own variable instead
+  (`SENTRY_AUTH_TOKEN`, `BETTERSTACK_API_TOKEN`, and so on). Two sources of one kind share those
+  variables, including `SENTRY_CLIENT_SECRET`, and need different `listen=` addresses.
+* `prometheus` can't be run with other sources, since its mapping holds queries, not metrics.
+* Sources tick at their own pace. A tick goes to the theme once every source has ticked again,
+  or after two seconds. A source that ticked twice meanwhile gives the average, and one that
+  hasn't ticked in time repeats its last values. A source that hasn't ticked at all yet is left
+  out, so its inputs read as 0 at first.
+* When one source fails or a recording ends, the run stops.
+* Several sources always play in real time, even with `--duration` and only offline outputs. To
+  render them faster, record them with `--output telemetry:day.jsonl`. The recording holds the
+  prefixed names, so it replays through one file source with the same mapping:
+  `--source file:day.jsonl --mappings ./incidents.yaml`.
+
 ## Themes and mappings
 
 A theme's sounds each follow an **input**, a named value from 0 to 1. A mapping says where each
@@ -635,6 +677,11 @@ Stop after ten minutes:
 Log the raw metrics as they arrive:
 
     go run ./cmd/soundscape --source wikipedia --verbose
+
+Play two sources at once, each metric prefixed with its source's name (see
+[Several sources](#several-sources)):
+
+    go run ./cmd/soundscape --source wikipedia --source simulate --mappings mine.yaml
 
 Validate a theme, and optionally check it against a mapping. This catches missing or duplicate
 names, inverted ranges, out-of-range MIDI values, missing sample directories, unknown behaviour
