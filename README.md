@@ -679,11 +679,39 @@ its own sound, on an input of its own:
 | `threat` | the mood's threat | `alerts_critical`, `uptime_down`, `crons_failing` | `incidents_open_unacknowledged`, `monitors_down` |
 | `recovering` | the mood's recovering | `alerts_warning` | `incidents_open_acknowledged` |
 
-The event inputs are one sound to one event. A mapping passes the rate of events a second, with
-no `smoothing` or `normalise`, and each sound's rate runs from 0 to 1 a second. So the sounds
-come about as often as the events do, at random moments, as a Poisson process gives them; above
-one a second the input clamps, and frogs, say, croak no faster. Most of these need Sentry's
-webhooks (`listen=`); `uptime_down` and `crons_failing` are polled.
+The event inputs are one sound to one event. With a source that reports events, each plays
+once, keeping the events' real spacing (see [Event timing](#event-timing)). Otherwise, as under
+simulate or a recording, a mapping's rate of events a second, with no `smoothing` or
+`normalise`, drives each sound's 0..1 rate, so the sounds come about as often as the events do,
+at random moments. Most of these need Sentry's webhooks (`listen=`); `uptime_down` and
+`crons_failing` are polled.
+
+#### Event timing
+
+Sources find out about events late: a poll every minute, say, learns of a ticket a minute after
+it was made. Played the moment the poll came back, a minute's tickets would sound together. So
+Sentry, Better Stack, Jira and GitHub Actions also report each event on its own, with when it
+happened, and a sound with `trigger: events` plays once for each, a fixed delay behind it:
+
+- An event found by polling plays a poll interval and ten seconds after it happened, by when the
+  poll that finds it is usually back. Tickets made at 10:00:05 and 10:00:30, polled every minute,
+  ring at 10:01:15 and 10:01:40.
+- An event from a webhook plays five seconds after it arrived.
+- An event with no time of its own, such as a new SLA breach, is placed evenly across the time
+  since the last poll.
+
+The sound plays at the top of its velocity range, at least `min_gap` seconds (default 1) after
+its last, so events at the same moment are spread out rather than heard as one. If more than
+`max_queued` (default 8) are waiting their turn, the rest are dropped, and a line is logged at
+most once a minute. An event that turns up late plays at once, and one over two minutes late
+is dropped, so a slow poll doesn't bring a burst. Events before soundscape started aren't
+played.
+
+Events go through a mapping input's `metric` or `metrics`; with `combine`, every bound metric's
+events count. `combine: max` doesn't merge them, so an outage two sources both report plays
+twice. An input that reads both an event metric and a plain rate is driven by its events
+alone, and the rate is ignored. Without events, as under simulate, a recording or a source that reports none, a
+`trigger: events` sound plays from its `rate` as before.
 
 The forest's mood follows `threat` and `recovering`, and plays three music beds: one CC0 tune at
 100 bpm, in F major while calm, in F minor under threat, and on its dominant while recovering,

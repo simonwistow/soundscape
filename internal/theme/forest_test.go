@@ -254,3 +254,27 @@ func TestForestBuzzerSoundsWhileMainIsRed(t *testing.T) {
 		t.Errorf("the buzzer sounded %d times in two minutes with nothing red, want none", n)
 	}
 }
+
+// The forest's event sounds play once per event when a source reports
+// events; the buzzer and the woodpecker follow levels.
+func TestForestEventSoundsPlayOncePerEvent(t *testing.T) {
+	th := loadForest(t)
+	events := []string{
+		"crows", "grass", "raven", "magpies", "chime", "frogs",
+		"creaking-branch", "tawny-owl", "blackbird-alarm",
+		"hand-bell", "footsteps", "pen", "woodblock", "knocking",
+		"steam", "clank",
+	}
+	for _, s := range th.Sounds {
+		want := ""
+		if slices.Contains(events, s.Name) {
+			want = "events"
+		}
+		if s.Trigger != want {
+			t.Errorf("%s: trigger %q, want %q", s.Name, s.Trigger, want)
+		}
+		if want == "events" && (s.Rate == nil || s.Rate.Max <= 0) {
+			t.Errorf("%s: no rate to fall back on without events", s.Name)
+		}
+	}
+}

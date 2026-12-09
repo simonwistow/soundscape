@@ -3,6 +3,8 @@ package jira
 import (
 	"sync"
 	"time"
+
+	"github.com/simonwistow/soundscape/internal/source"
 )
 
 // seenFor is how long an event key is remembered. It must be longer
@@ -12,6 +14,10 @@ const seenFor = 24 * time.Hour
 
 // Event rates, counted per second between ticks.
 var rates = []string{"issues_created", "issues_transitioned", "issues_commented", "issues_resolved", "issues_reopened", "sla_breached", "webhooks_received"}
+
+// Events names the rates whose events are also reported one by one,
+// with their times (see source.EventSource).
+var Events = []string{"issues_created", "issues_transitioned", "issues_commented", "issues_resolved", "issues_reopened", "sla_breached"}
 
 // state is what polling and webhooks have learnt, behind one mutex.
 type state struct {
@@ -23,11 +29,15 @@ type state struct {
 	// seen dedupes events by key, such as history/123.
 	seen map[string]time.Time
 	// seedAt is when the first poll began: events before it aren't news.
-	seedAt   time.Time
-	counts   *counter
-	lastGood time.Time
-	failures int
-	seeded   bool
+	seedAt time.Time
+	counts *counter
+	// pending holds the events since the last tick, each played
+	// pollDelay or hookDelay after it happened.
+	pending              source.Pending
+	pollDelay, hookDelay time.Duration
+	lastGood             time.Time
+	failures             int
+	seeded               bool
 }
 
 func newState() *state {
@@ -44,6 +54,7 @@ func (st *state) apply(r pollResult, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	previous := st.lastGood
 	st.waiting = r.waiting
 	st.lastGood = now
 	st.failures = 0
@@ -57,10 +68,16 @@ func (st *state) apply(r pollResult, now time.Time) {
 		st.breached = r.breached
 		return
 	}
+	// A breach has no time of its own: it happened since the last poll.
+	fresh := 0
 	for k := range r.breached {
 		if !st.breached[k] {
-			st.counts.add("sla_breached")
+			fresh++
 		}
+	}
+	for _, at := range source.Spread(fresh, previous, now) {
+		st.counts.add("sla_breached")
+		st.pending.Add("sla_breached", at, st.pollDelay)
 	}
 	st.breached = r.breached
 
@@ -71,48 +88,65 @@ func (st *state) apply(r pollResult, now time.Time) {
 		since = st.seedAt
 	}
 	recent := func(v string) bool { return parseTime(v).After(since) }
+	polled := func(key, at string, rates ...string) {
+		st.count(key, parseTime(at), now, st.pollDelay, rates...)
+	}
 	for _, i := range r.issues {
 		if recent(i.Fields.Created) {
-			st.count("issue/"+i.ID+"/created", now, "issues_created")
+			polled("issue/"+i.ID+"/created", i.Fields.Created, "issues_created")
 		}
 		for _, h := range i.Changelog.Histories {
 			if recent(h.Created) {
-				st.count("history/"+h.ID, now, changes(h)...)
+				polled("history/"+h.ID, h.Created, changes(h)...)
 			}
 		}
 		for _, c := range i.Fields.Comment.Comments {
 			if recent(c.Created) {
-				st.count("comment/"+c.ID, now, "issues_commented")
+				polled("comment/"+c.ID, c.Created, "issues_commented")
 			}
 		}
 	}
 	st.prune(now)
 }
 
-// count counts the rates for the event with key, unless it has been
-// counted already. The caller holds mu.
-func (st *state) count(key string, now time.Time, rates ...string) {
+// count counts the rates for the event with key, which happened at at,
+// unless it has been counted already, and notes it to be played delay
+// after at. The caller holds mu.
+func (st *state) count(key string, at, now time.Time, delay time.Duration, rates ...string) {
 	if _, ok := st.seen[key]; ok {
 		return
 	}
 	st.seen[key] = now
+	st.happened(at, delay, rates...)
+}
+
+// happened counts rates for an event at at, and notes it. The caller
+// holds mu.
+func (st *state) happened(at time.Time, delay time.Duration, rates ...string) {
 	for _, r := range rates {
 		st.counts.add(r)
+		st.pending.Add(r, at, delay)
 	}
 }
 
-// event counts a webhook's event, through the same keys as polling. An
-// empty key always counts.
+// takeEvents returns the events since the last call, in the order they
+// are due.
+func (st *state) takeEvents() []source.Event {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.pending.Take()
+}
+
+// event counts a webhook's event, through the same keys as polling, as
+// happening when it arrived. An empty key always counts.
 func (st *state) event(key string, now time.Time, rates ...string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if key == "" {
-		for _, r := range rates {
-			st.counts.add(r)
-		}
+		st.happened(now, st.hookDelay, rates...)
 		return
 	}
-	st.count(key, now, rates...)
+	st.count(key, now, now, st.hookDelay, rates...)
 }
 
 // received counts an authenticated webhook delivery, and reports

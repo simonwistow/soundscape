@@ -26,7 +26,8 @@ func init() {
 			Options: []string{"interval", "listen", "team", "url"},
 			Help:    "Better Stack Uptime monitors, heartbeats and incidents; the token comes from BETTERSTACK_API_TOKEN (or --token), and listen= also needs BETTERSTACK_WEBHOOK_SECRET",
 		},
-		Open: open,
+		Open:   open,
+		Events: Events,
 	})
 }
 

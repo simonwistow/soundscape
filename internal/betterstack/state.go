@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/simonwistow/soundscape/internal/source"
 )
 
 // seenFor is how long an event key is remembered.
@@ -11,6 +13,10 @@ const seenFor = 24 * time.Hour
 
 // Event rates, counted per second between ticks.
 var rates = []string{"incidents_started", "incidents_acknowledged", "incidents_resolved", "incidents_reopened", "webhooks_received"}
+
+// Events names the rates whose events are also reported one by one,
+// with their times (see source.EventSource).
+var Events = []string{"incidents_started", "incidents_acknowledged", "incidents_resolved", "incidents_reopened"}
 
 // state is what polling and webhooks have learnt, behind one mutex.
 type state struct {
@@ -23,9 +29,13 @@ type state struct {
 	seen              map[string]time.Time
 	resolvedWatermark time.Time
 	counts            *counter
-	lastGood          time.Time
-	failures          int
-	seeded            bool
+	// pending holds the events since the last tick, each played
+	// pollDelay or hookDelay after it happened.
+	pending              source.Pending
+	pollDelay, hookDelay time.Duration
+	lastGood             time.Time
+	failures             int
+	seeded               bool
 }
 
 func newState() *state {
@@ -67,6 +77,15 @@ func (st *state) apply(r pollResult, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	// An event the API gives no time for happened since the last poll:
+	// it's placed in the middle.
+	previous := st.lastGood
+	when := func(t time.Time) time.Time {
+		if t.IsZero() {
+			return source.Spread(1, previous, now)[0]
+		}
+		return t
+	}
 	st.levels = r.levels
 	st.lastGood = now
 	st.failures = 0
@@ -109,13 +128,13 @@ func (st *state) apply(r pollResult, now time.Time) {
 				delete(next, id)
 				continue
 			}
-			st.opened(id, now, false)
+			st.opened(id, now, when(i.startedAt), st.pollDelay, false)
 		}
 		if prev, ok := was[id]; ok && newer(id, "acknowledged") && !acknowledged(i) {
 			next[id] = prev
 		}
 		if acknowledged(i) && !st.has(id, "acknowledged") {
-			st.counts.add("incidents_acknowledged")
+			st.happened("incidents_acknowledged", when(i.acknowledgedAt), st.pollDelay)
 			st.mark(id, "acknowledged", now)
 		}
 	}
@@ -135,10 +154,10 @@ func (st *state) apply(r pollResult, now time.Time) {
 		}
 		// Started and resolved between two polls.
 		if !wasOpen && !st.has(i.id, "started") && !st.has(i.id, "reopened") {
-			st.counts.add("incidents_started")
+			st.happened("incidents_started", when(i.startedAt), st.pollDelay)
 			st.mark(i.id, "started", now)
 		}
-		st.counts.add("incidents_resolved")
+		st.happened("incidents_resolved", when(i.resolvedAt), st.pollDelay)
 		st.mark(i.id, "resolved", now)
 	}
 	st.resolvedWatermark = watermark
@@ -157,9 +176,9 @@ func (st *state) apply(r pollResult, now time.Time) {
 
 // opened counts an incident that is open, unless it has been counted
 // already: as reopened if it had resolved, otherwise as started, or as
-// reopened when reopen is set. It reports whether it counted. The
-// caller holds mu.
-func (st *state) opened(id string, now time.Time, reopen bool) bool {
+// reopened when reopen is set. It happened at at, to be played delay
+// later. It reports whether it counted. The caller holds mu.
+func (st *state) opened(id string, now, at time.Time, delay time.Duration, reopen bool) bool {
 	switch {
 	case st.has(id, "resolved"):
 		delete(st.seen, key(id, "resolved"))
@@ -167,13 +186,27 @@ func (st *state) opened(id string, now time.Time, reopen bool) bool {
 	case st.has(id, "started") || st.has(id, "reopened"):
 		return false
 	case !reopen:
-		st.counts.add("incidents_started")
+		st.happened("incidents_started", at, delay)
 		st.mark(id, "started", now)
 		return true
 	}
-	st.counts.add("incidents_reopened")
+	st.happened("incidents_reopened", at, delay)
 	st.mark(id, "reopened", now)
 	return true
+}
+
+// happened counts an event at at, and notes it. The caller holds mu.
+func (st *state) happened(rate string, at time.Time, delay time.Duration) {
+	st.counts.add(rate)
+	st.pending.Add(rate, at, delay)
+}
+
+// takeEvents returns the events since the last call, in the order they
+// are due.
+func (st *state) takeEvents() []source.Event {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.pending.Take()
 }
 
 // received counts an authenticated webhook delivery, used or not.
@@ -195,28 +228,28 @@ func (st *state) webhook(event, id string, now time.Time) {
 	switch event {
 	case "started", "reopened":
 		// A repeated or late delivery leaves the status as it is.
-		if st.opened(id, now, event == "reopened") || !isOpen {
+		if st.opened(id, now, now, st.hookDelay, event == "reopened") || !isOpen {
 			st.open[id] = "Started"
 		}
 	case "acknowledged":
 		if !isOpen && !st.has(id, "resolved") {
-			st.opened(id, now, false)
+			st.opened(id, now, now, st.hookDelay, false)
 			isOpen = true
 		}
 		if isOpen {
 			st.open[id] = "Acknowledged"
 		}
 		if !st.has(id, "acknowledged") {
-			st.counts.add("incidents_acknowledged")
+			st.happened("incidents_acknowledged", now, st.hookDelay)
 			st.mark(id, "acknowledged", now)
 		}
 	case "resolved":
 		if !st.has(id, "resolved") {
 			if !isOpen && !st.has(id, "started") && !st.has(id, "reopened") {
-				st.counts.add("incidents_started")
+				st.happened("incidents_started", now, st.hookDelay)
 				st.mark(id, "started", now)
 			}
-			st.counts.add("incidents_resolved")
+			st.happened("incidents_resolved", now, st.hookDelay)
 			st.mark(id, "resolved", now)
 		}
 		delete(st.open, id)

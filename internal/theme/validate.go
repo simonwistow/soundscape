@@ -113,6 +113,18 @@ func validateProbabilistic(fsys fs.FS, label string, s Sound) []error {
 		errs = append(errs, ValidationError{Sound: label, Msg: fmt.Sprintf(
 			"invalid rate range: min (%v) > max (%v)", s.Rate.Min, s.Rate.Max)})
 	}
+	switch s.Trigger {
+	case "", "events":
+	default:
+		errs = append(errs, ValidationError{Sound: label, Msg: fmt.Sprintf(
+			"unknown trigger %q (expected events, or none for the rate)", s.Trigger)})
+	}
+	if s.MinGap < 0 {
+		errs = append(errs, ValidationError{Sound: label, Msg: fmt.Sprintf("min_gap %v is negative", s.MinGap)})
+	}
+	if s.MaxQueued < 0 {
+		errs = append(errs, ValidationError{Sound: label, Msg: fmt.Sprintf("max_queued %d is negative", s.MaxQueued)})
+	}
 	return append(errs, validateCalls(fsys, label, s, "probabilistic")...)
 }
 
@@ -259,6 +271,9 @@ var appliesTo = []struct {
 	{"size", func(s Sound) bool { return s.Size != nil }, []string{"flock", "crowd"}},
 	{"pass", func(s Sound) bool { return s.Pass != nil }, []string{"flock"}},
 	{"call_rate", func(s Sound) bool { return s.CallRate != 0 }, []string{"flock", "crowd"}},
+	{"trigger", func(s Sound) bool { return s.Trigger != "" }, []string{"probabilistic"}},
+	{"min_gap", func(s Sound) bool { return s.MinGap != 0 }, []string{"probabilistic"}},
+	{"max_queued", func(s Sound) bool { return s.MaxQueued != 0 }, []string{"probabilistic"}},
 }
 
 func validateApplies(label string, s Sound) []error {

@@ -114,7 +114,13 @@ type Source struct {
 	jitter func() float64
 	// listening, if set, is told the webhook server's address.
 	listening func(net.Addr)
+	// events, if set, hears each webhook event once, as it arrived.
+	events source.EmitEvent
 }
+
+// Events sends each event a webhook brings to f, as well as counting it
+// in the rates.
+func (s *Source) Events(f source.EmitEvent) { s.events = f }
 
 const startupHint = "check the token's org:read scope, the organisation slug and url= (EU orgs use https://de.sentry.io)"
 
@@ -195,6 +201,7 @@ func (s *Source) Run(ctx context.Context, emit source.Emit) error {
 			mu.Lock()
 			m := st.metrics(now)
 			mu.Unlock()
+			var events []source.Event
 			if hooks != nil {
 				for k, v := range hooks.flush(now.Sub(last).Seconds()) {
 					m[k] = v
@@ -202,12 +209,18 @@ func (s *Source) Run(ctx context.Context, emit source.Emit) error {
 				for k, v := range hooks.levels() {
 					m[k] = v
 				}
+				events = hooks.takeEvents()
 			}
 			last = now
 			if s.Verbose {
 				log.Printf("sentry: %v", m)
 			}
 			emit(now.Unix(), m)
+			if s.events != nil {
+				for _, ev := range events {
+					s.events(ev)
+				}
+			}
 		}
 	}
 }

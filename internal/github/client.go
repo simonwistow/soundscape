@@ -98,6 +98,9 @@ type run struct {
 	Conclusion string    `json:"conclusion"`
 	RunAttempt int       `json:"run_attempt"`
 	CreatedAt  time.Time `json:"created_at"`
+	// UpdatedAt is when it last changed: for a finished run, about when
+	// it finished.
+	UpdatedAt time.Time `json:"updated_at"`
 	// HeadRepository is where the run's commit came from: a fork's for
 	// a pull request from one.
 	HeadRepository struct {
