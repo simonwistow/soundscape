@@ -44,6 +44,24 @@ name: forest-glade
 #   river-gentle/river-rushing below).
 #
 # sample_group paths are relative to this file.
+#
+# A mood (not used here yet) sets music for how things are going: calm,
+# threat or recovering. Threat must stay on for confirm seconds before the
+# mood turns to threat, and off for hold seconds before it leaves. After
+# that, recovering turns calm after settle seconds with both inputs off.
+# Inputs are on at or above threshold, after clamping to 0..1. The mood
+# provides mood_calm, mood_threat and mood_recovering, which fade over
+# crossfade seconds; three sample_loop beds on them crossfade at equal
+# power. Every setting is explicit.
+#
+# mood:
+#   threat: threat
+#   recovering: recovering
+#   threshold: 0.5
+#   confirm: 15
+#   hold: 60
+#   settle: 180
+#   crossfade: 8
 
 # Weather makes an input of its own from one of the mapping's, with a slow
 # life of its own: it rises towards its input's level with a time constant

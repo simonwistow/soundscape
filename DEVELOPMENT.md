@@ -71,6 +71,22 @@ constant, standard deviation `gusts`), so clear weather stays calm. `theme.Input
 weather follows, not the weather itself, so mappings are checked against what they really need.
 Weather can't follow other weather. See `internal/theme/weather.go`.
 
+A theme's `mood` comes after its weather (`Engine.applyMood`, which also copies the inputs). It
+keeps one of three states, calm, threat and recovering, from two of the mapping's inputs, each
+clamped to 0..1 and on at or above `threshold`. Calm or recovering turns to threat once `threat`
+has been on for `confirm` seconds. Threat turns to recovering once `threat` has been off for
+`hold` seconds, so a flapping alert can't flap the music. Calm turns to recovering when
+`recovering` is on and `threat` is off. Recovering turns calm once both have been off for
+`settle` seconds while it's recovering; time spent in `hold` doesn't count. Each time counts from the tick that first saw the change, by the same capped
+`elapsed_seconds` as everything else, so a render plays the same offline. Each state has a weight
+that rises by `elapsed_seconds / crossfade` while it's current and falls by as much while it
+isn't; the weights are kept summing to 1. The mood provides `mood_calm`, `mood_threat` and
+`mood_recovering` as the square roots of the weights. The sample player's gain is linear, so
+beds on them crossfade at equal power. Mid-fade each reads about 0.71, which matters to a lights
+palette on them. Every change of state is logged. A reload keeps the state, with the new
+settings, unless the mood is gone. `theme.Inputs` lists `threat` and `recovering`, not the
+mood's own inputs, and a mood can't follow weather. See `internal/theme/mood.go`.
+
 Randomness is seeded via `theme.NewEngineWithSeed`; `theme.NewEngine` seeds from the current time
 for live variation, and the CLI's `--seed` flag can pin it for reproducible runs.
 

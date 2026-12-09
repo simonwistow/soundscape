@@ -10,12 +10,15 @@ import (
 )
 
 // names is what a theme and mapping offer an output, such as lights, to
-// bind to: the theme's inputs and weather, every input the mapping
+// bind to: the theme's inputs, weather and mood, every input the mapping
 // provides (the theme's sounds needn't use them), and the theme's sounds.
 func names(th theme.Theme, m mapping.Mapping) output.Names {
 	n := output.Names{Inputs: theme.Inputs(th), Sounds: map[string]string{}}
 	for _, w := range th.Weather {
 		n.Inputs = append(n.Inputs, w.Name)
+	}
+	if th.Mood != nil {
+		n.Inputs = append(n.Inputs, theme.MoodInputs...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Inputs)) {
 		if !slices.Contains(n.Inputs, name) {

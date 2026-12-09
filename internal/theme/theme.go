@@ -31,10 +31,13 @@ const maxTickSeconds = 10.0
 // internal/mapping), so one theme can be played from any source.
 //
 // Weather derives inputs of its own from those, with their own slow life,
-// for sounds to use alongside the rest (see weather.go).
+// for sounds to use alongside the rest (see weather.go), and a mood turns
+// two of them into inputs for music that suits how things are going (see
+// mood.go).
 type Theme struct {
 	Name    string    `yaml:"name"`
 	Weather []Weather `yaml:"weather"`
+	Mood    *Mood     `yaml:"mood"`
 	Sounds  []Sound   `yaml:"sounds"`
 
 	// Files is where the theme's sample groups are: on disk (nil), or
@@ -119,6 +122,7 @@ type Engine struct {
 	flocks  []*flock
 	crowds  map[string]*crowd        // by sound name
 	weather map[string]*weatherState // by weather name
+	mood    *moodState
 
 	// programsSent is whether the theme's instruments have been selected
 	// since it was loaded.
@@ -202,15 +206,24 @@ func (e *Engine) Reload(t Theme) {
 	e.programsSent = false
 	e.forgetCrowds()
 	e.forgetWeather()
+	// A mood carries on with its new settings, unless it's gone.
+	if t.Mood == nil {
+		e.mood = nil
+	}
 }
 
 // Inputs returns the distinct input names a theme needs from its mapping,
-// in order of first use: those its weather and sounds use, apart from the
-// ones its weather provides.
+// in order of first use: those its weather, mood and sounds use, apart
+// from the ones its weather and mood provide.
 func Inputs(t Theme) []string {
 	seen := make(map[string]bool)
 	for _, w := range t.Weather {
 		seen[w.Name] = true
+	}
+	if t.Mood != nil {
+		for _, name := range MoodInputs {
+			seen[name] = true
+		}
 	}
 	var names []string
 	use := func(name string) {
@@ -222,6 +235,10 @@ func Inputs(t Theme) []string {
 	}
 	for _, w := range t.Weather {
 		use(w.Input)
+	}
+	if t.Mood != nil {
+		use(t.Mood.Threat)
+		use(t.Mood.Recovering)
 	}
 	for _, sound := range t.Sounds {
 		use(sound.Input)
@@ -248,7 +265,7 @@ func (e *Engine) Process(timestamp int64, inputs map[string]float64) {
 	e.lastTick = timestamp
 	e.clock += dt
 
-	inputs = e.applyWeather(inputs, dt)
+	inputs = e.applyMood(e.applyWeather(inputs, dt), dt)
 	if obs, ok := e.output.(output.InputObserver); ok {
 		in := make(map[string]float64, len(inputs))
 		for k, v := range inputs {

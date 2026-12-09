@@ -24,7 +24,8 @@ func (e ValidationError) Error() string {
 
 // Validate checks a loaded Theme for the kinds of mistakes that would
 // otherwise only surface as a silent no-op or a confusing runtime error:
-// missing/duplicate names, sounds with no input, inverted
+// missing/duplicate names, sounds with no input, weather and moods that
+// don't follow the mapping's inputs, inverted
 // ranges, out-of-range MIDI values, sounds on one channel asking for
 // different instruments, unknown behaviour/output kinds, and
 // sample_group directories that don't exist or have no .wav files.
@@ -47,6 +48,7 @@ func Validate(t Theme) []error {
 
 	errs = append(errs, validatePrograms(t)...)
 	errs = append(errs, validateWeather(t)...)
+	errs = append(errs, validateMood(t)...)
 
 	soundNames := make(map[string]bool)
 	for _, snd := range t.Sounds {
@@ -337,6 +339,65 @@ func validatePrograms(t Theme) []error {
 		}
 		byChannel[s.Channel] = want
 		setBy[s.Channel] = label
+	}
+	return errs
+}
+
+// validateMood checks a theme's mood, if it has one, and that no weather
+// takes the names of the inputs a mood provides. Like weather, a mood can
+// only follow the mapping's inputs.
+func validateMood(t Theme) []error {
+	var errs []error
+	for _, w := range t.Weather {
+		if slices.Contains(MoodInputs, w.Name) {
+			errs = append(errs, ValidationError{Sound: "weather " + w.Name, Msg: fmt.Sprintf(
+				"weather name %q belongs to the mood", w.Name)})
+		}
+		// Weather runs before the mood, so it would never see these.
+		if slices.Contains(MoodInputs, w.Input) {
+			errs = append(errs, ValidationError{Sound: "weather " + w.Name, Msg: fmt.Sprintf(
+				"input %q belongs to the mood; weather can only follow the mapping's inputs", w.Input)})
+		}
+	}
+
+	m := t.Mood
+	if m == nil {
+		return errs
+	}
+	bad := func(msg string, args ...any) {
+		errs = append(errs, ValidationError{Sound: "mood", Msg: fmt.Sprintf(msg, args...)})
+	}
+	isWeather := func(name string) bool {
+		return slices.ContainsFunc(t.Weather, func(w Weather) bool { return w.Name == name })
+	}
+	for _, in := range []struct{ setting, name string }{{"threat", m.Threat}, {"recovering", m.Recovering}} {
+		switch {
+		case in.name == "":
+			if in.setting == "threat" {
+				bad("mood has no threat input")
+			}
+		case slices.Contains(MoodInputs, in.name):
+			bad("%s %q is one of the mood's own inputs; a mood can only follow the mapping's inputs", in.setting, in.name)
+		case isWeather(in.name):
+			bad("%s %q is weather; a mood can only follow the mapping's inputs", in.setting, in.name)
+		}
+	}
+	if m.Recovering != "" && m.Recovering == m.Threat {
+		bad("recovering must differ from threat")
+	}
+	if m.Threshold <= 0 || m.Threshold > 1 {
+		bad("invalid threshold %v (expected more than 0, up to 1)", m.Threshold)
+	}
+	if m.Crossfade <= 0 {
+		bad("crossfade must be more than 0 seconds")
+	}
+	for _, d := range []struct {
+		setting string
+		value   float64
+	}{{"confirm", m.Confirm}, {"hold", m.Hold}, {"settle", m.Settle}} {
+		if d.value < 0 {
+			bad("%s can't be negative", d.setting)
+		}
 	}
 	return errs
 }

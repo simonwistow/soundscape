@@ -452,6 +452,29 @@ A theme or mapping can be given by name, `--theme road` or `--mappings fastly`, 
 `themes/road/theme.yaml` or `mappings/fastly.yaml` under the current directory, or by path, such
 as `--theme ~/mine/theme.yaml` or `--theme ~/mine`.
 
+### Mood
+
+A theme's `mood` sets the music for how things are going, as a game's music turns tense when
+there's danger. It follows two of the mapping's inputs: `threat`, which means something is
+wrong, and, optionally, `recovering`, which means it's been put right but isn't yet confirmed.
+From them it keeps one of three moods: calm, threat or recovering.
+
+    mood:
+      threat: threat          # the input that means something is wrong
+      recovering: recovering  # optional: put right, but not yet confirmed
+      threshold: 0.5          # an input is on at or above this
+      confirm: 15             # seconds threat must stay on before the mood turns to threat
+      hold: 60                # seconds threat must stay off before the mood leaves threat
+      settle: 180             # seconds of quiet in recovering before calm
+      crossfade: 8            # seconds to fade from one mood to the next
+
+There are no defaults: a setting left out is 0, and `threshold` and `crossfade` must be more
+than 0. The mood provides three inputs, `mood_calm`, `mood_threat` and
+`mood_recovering`, which fade between 0 and 1 as the mood changes. Three `sample_loop` beds on
+them, each with `min_value: 0`, crossfade at equal power. Inputs are clamped to 0..1 first, so a
+mapping may pass a count of open incidents with no `normalise`. Lights can follow the mood's
+inputs too.
+
 ### Built-in themes and mappings
 
 Built with `-tags embed`, the binary carries the bundled themes, their samples and the mappings
