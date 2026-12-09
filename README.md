@@ -104,6 +104,7 @@ path, e.g. to play the Wikipedia mapping against simulated data with `--source s
 | `prometheus[:URL][,interval=5s]`    | `mappings/prometheus.yaml` | a Prometheus server; URL defaults to `PROMETHEUS_URL`, else `http://localhost:9090`; it's polled every second unless `interval` says otherwise |
 | `fastly[:service=SID]`              | `mappings/fastly.yaml`     | a token, from `--token` or `FASTLY_API_TOKEN`; the service defaults to `FASTLY_SERVICE_ID` |
 | `sentry[:ORG][,project=a+b][,environment=e][,interval=30s][,listen=:8787][,url=URL]` | `mappings/sentry.yaml` | a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`; the organisation defaults to `SENTRY_ORG`; webhooks also need `SENTRY_CLIENT_SECRET`. See [Sentry](#sentry) |
+| `betterstack[:interval=30s][,team=t123][,listen=:8788]` | `mappings/betterstack.yaml` | an Uptime API token, from `BETTERSTACK_API_TOKEN` or `--token`; `listen` also needs `BETTERSTACK_WEBHOOK_SECRET`; see [Better Stack](#better-stack) |
 | `file:PATH[,format=F][,loop=true][,speed=N]` | whichever fits its metrics, by `--mappings`; `apache` for an access log, `pcap` for a capture | a recording, a log or a capture; see [Replaying recordings](#replaying-recordings) |
 
 With no `--source`, a configured `FASTLY_SERVICE_ID` selects `fastly`, and otherwise the
@@ -121,6 +122,8 @@ simulation is used.
   (`https://rt.fastly.com/v1/channel/<service_id>/ts/<timestamp>`), one-second records.
 * **sentry**: an organisation's traffic, errors and latency from Sentry's events API, and, with
   `listen=`, its webhooks; see below.
+* **betterstack**: Better Stack Uptime's monitors, heartbeats and incidents, polled from its REST
+  API every 30 seconds, with optional incident webhooks for events as they happen; see below.
 * **file**: replays recorded telemetry; see below.
 
 ### Sentry
@@ -185,6 +188,65 @@ and `issues_new`; the others are there for your own mappings.
 
 The webhook rates are left out of a tick while they are 0. The two alert levels are sent on every
 tick while webhooks are on.
+
+### Better Stack
+
+`--source betterstack` counts your Better Stack Uptime monitors and heartbeats by status, holds the
+open incidents as levels, and turns incidents starting, being acknowledged, resolving and
+reopening into per-second rates.
+
+**Token.** It needs an Uptime (Incidents) API token, from `BETTERSTACK_API_TOKEN` or `--token`.
+A team-scoped token is best. A global token that can reach several teams also needs `team=` with
+the team's ID, such as `team=t123`, or the API refuses it.
+
+**Options.**
+
+* `interval`: how often to poll, such as `interval=1m`. The default is 30s, and it can't be under
+  10s.
+* `team`: the team's ID, for a global token.
+* `listen`: an address for the webhook receiver, such as `listen=:8788`.
+* `url`: the API's base URL, which defaults to `https://incidents.betterstack.com`.
+
+For example:
+
+    BETTERSTACK_API_TOKEN=... go run ./cmd/soundscape --source betterstack:interval=1m,team=t123
+
+**Webhooks.** Polling sees an incident up to one interval late. With a webhook, it counts at once:
+
+1. Choose a secret of 16 bytes or more, and set it in `BETTERSTACK_WEBHOOK_SECRET`. It's never
+   taken from `--source`, because the source is logged at startup.
+2. Run with `listen=`, such as `--source betterstack:listen=:8788`, and give that port a public
+   HTTPS URL, through a tunnel or a reverse proxy.
+3. In Better Stack, go to Incidents → Integrations → Outgoing webhooks, and add an Incident
+   webhook. Set its URL to the tunnel's URL.
+4. Better Stack doesn't sign webhooks, so send the secret with each one: add a custom header
+   `X-Soundscape-Secret` set to the secret, or set Basic auth with any username and the secret as
+   the password. A secret in the URL isn't accepted, because proxies log paths.
+5. Turn off comment events, which soundscape ignores.
+
+An incident counts once, whether the webhook or the poll sees it first. Every authenticated
+delivery gets 204, even one soundscape ignores, so Better Stack never pauses the integration.
+
+**Metrics.**
+
+* Levels from the last poll: `monitors_total`, `monitors_up`, `monitors_down`,
+  `monitors_validating`, `monitors_paused`, `monitors_pending`, `monitors_maintenance`, and the
+  same for `heartbeats_`. A `_total` counts every monitor or heartbeat, whatever its status.
+* Open incidents: `incidents_open`, `incidents_open_unacknowledged`,
+  `incidents_open_acknowledged` and `incidents_open_validating`.
+* Events per second: `incidents_started`, `incidents_acknowledged`, `incidents_resolved` and
+  `incidents_reopened`. Incidents already open at startup aren't counted as started.
+* Diagnostics: `stale_s` (seconds since the last good poll), `poll_failures` (failed polls in a
+  row) and `webhooks_received` (authenticated deliveries per second).
+
+The source waits for one good poll before its first tick. A rejected token, a missing permission
+or team, or a wrong `url` ends the run with a hint. Any other failure, at startup or later, is
+retried with backoff of up to five minutes, honouring `Retry-After`. Later failures keep the last
+good values.
+
+`mappings/betterstack.yaml` plays monitors up as `activity`, heartbeats up as `flow`, open
+incidents as `trouble` and incidents starting as `quirks`. Its ranges are placeholders. With no
+heartbeats, swap `flow` to `monitors_up`.
 
 ### Replaying recordings
 
@@ -341,7 +403,7 @@ that builds without their dependencies:
 | `noosc` | the `osc` output |
 | `norecord` | the `file` output, recording WAV and MP3 |
 | `notelemetry` | the `file` source and the `telemetry` output |
-| `nofastly`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
+| `nobetterstack`, `nofastly`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
 
     go build -tags nohue,nomidi -o soundscape ./cmd/soundscape
 
@@ -543,8 +605,8 @@ mapping can't change, so it isn't watched: `soundscape export` it to edit it.
 
 ## Current state
 
-* five data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
-  and Sentry
+* six data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
+  Sentry, and Better Stack Uptime monitors and incidents
 * source-independent themes: mappings bind source metrics to theme inputs, with exponential
   smoothing and log normalisation
 * a Poisson event scheduler: a sound's `rate` is an expected events/second, not a per-tick
@@ -576,6 +638,7 @@ real recordings are ready:
     internal/prometheus  Prometheus query source
     internal/fastly      Fastly real-time API source
     internal/sentry      Sentry events API and webhook source
+    internal/betterstack Better Stack Uptime source: REST polling and incident webhooks
     internal/mapping     mapping files: source metrics -> conditioned theme inputs
     internal/assets      finds themes and mappings, on disk or built in, and exports them
     internal/metrics     smoothing and normalisation

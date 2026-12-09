@@ -7,7 +7,8 @@ The current prototype intentionally has a small theme vocabulary.
 Data flows source -> mapping -> theme:
 
 * A `source.Source` (`internal/source`, `internal/wikipedia`, `internal/prometheus`,
-  `internal/fastly`, `internal/sentry`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
+  `internal/fastly`, `internal/sentry`,
+  `internal/betterstack`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
   log and retry transient failures themselves rather than returning them.
 * A mapping (`mappings/*.yaml`, `internal/mapping`) names the source and binds each theme input
   to one of its metrics (or, for Prometheus, a PromQL query), with `smoothing` and `normalise`.
