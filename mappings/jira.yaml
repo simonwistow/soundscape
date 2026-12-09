@@ -1,0 +1,40 @@
+# Jira Cloud and Jira Service Management issues -> theme inputs.
+#
+# Needs an account's email in JIRA_EMAIL and an API token in
+# JIRA_API_TOKEN (or --token), and the site: --source
+# jira:example.atlassian.net,projects=OPS+SUP, or JIRA_SITE. JIRA_JQL can
+# replace projects=, but must name projects. For events as they happen,
+# add listen=:8789, set JIRA_WEBHOOK_SECRET (16 bytes or more), and point
+# a Jira webhook or Automation rule at it; see README.md.
+#
+# Metric names:
+#   issues_created, issues_transitioned, issues_commented,
+#   issues_resolved, issues_reopened, sla_breached,
+#   webhooks_received (events per second),
+#   requests_waiting, sla_breached_open (levels),
+#   stale_s, poll_failures.
+#
+# The rates are per second, and a team moves a few issues a minute, so the
+# ranges are small. They're placeholders: record a day with
+# --output telemetry:jira.jsonl and tune normalise to your own projects.
+
+inputs:
+  activity:
+    metric: issues_transitioned
+    smoothing: 30
+    normalise: { min: 0, max: 0.1 }
+
+  flow:
+    metric: issues_commented
+    smoothing: 30
+    normalise: { min: 0, max: 0.1 }
+
+  # No normalise: any open breach is trouble, and the value clamps to 1.
+  trouble:
+    metric: sla_breached_open
+    smoothing: 5
+
+  quirks:
+    metric: issues_created
+    smoothing: 1
+    normalise: { min: 0, max: 0.05 }

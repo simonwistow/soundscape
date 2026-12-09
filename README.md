@@ -105,6 +105,7 @@ path, e.g. to play the Wikipedia mapping against simulated data with `--source s
 | `fastly[:service=SID]`              | `mappings/fastly.yaml`     | a token, from `--token` or `FASTLY_API_TOKEN`; the service defaults to `FASTLY_SERVICE_ID` |
 | `sentry[:ORG][,project=a+b][,environment=e][,interval=30s][,listen=:8787][,url=URL]` | `mappings/sentry.yaml` | a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`; the organisation defaults to `SENTRY_ORG`; webhooks also need `SENTRY_CLIENT_SECRET`. See [Sentry](#sentry) |
 | `betterstack[:interval=30s][,team=t123][,listen=:8788]` | `mappings/betterstack.yaml` | an Uptime API token, from `BETTERSTACK_API_TOKEN` or `--token`; `listen` also needs `BETTERSTACK_WEBHOOK_SECRET`; see [Better Stack](#better-stack) |
+| `jira[:SITE][,projects=OPS+SUP][,interval=60s][,sla=...][,waiting=...][,listen=:8789][,url=URL]` | `mappings/jira.yaml` | an account's email in `JIRA_EMAIL` and an API token, from `JIRA_API_TOKEN` or `--token`; the site defaults to `JIRA_SITE`; `projects` or `JIRA_JQL`; `listen` also needs `JIRA_WEBHOOK_SECRET`; see [Jira](#jira) |
 | `file:PATH[,format=F][,loop=true][,speed=N]` | whichever fits its metrics, by `--mappings`; `apache` for an access log, `pcap` for a capture | a recording, a log or a capture; see [Replaying recordings](#replaying-recordings) |
 
 With no `--source`, a configured `FASTLY_SERVICE_ID` selects `fastly`, and otherwise the
@@ -124,6 +125,9 @@ simulation is used.
   `listen=`, its webhooks; see below.
 * **betterstack**: Better Stack Uptime's monitors, heartbeats and incidents, polled from its REST
   API every 30 seconds, with optional incident webhooks for events as they happen; see below.
+* **jira**: Jira Cloud and Jira Service Management issues created, moved, commented on, resolved
+  and reopened, with SLA breaches and requests waiting, polled every minute, with optional
+  webhooks or Automation rules for events as they happen; see below.
 * **file**: replays recorded telemetry; see below.
 
 ### Sentry
@@ -280,6 +284,101 @@ good values.
 incidents as `trouble` and incidents starting as `quirks`. Its ranges are placeholders. With no
 heartbeats, swap `flow` to `monitors_up`.
 
+### Jira
+
+`--source jira` plays Jira Cloud, Jira Service Management included. It turns issues being created,
+moved, commented on, resolved and reopened into per-second rates. It also holds the requests
+waiting for support, and the open issues that have breached an SLA, as levels.
+
+**Credentials.** It uses Basic auth with an Atlassian account's email, from `JIRA_EMAIL`, and an
+[API token](https://id.atlassian.com/manage-profile/security/api-tokens), from `JIRA_API_TOKEN`
+or `--token`. The account only needs to browse the projects. The site comes from the target, such
+as `jira:example.atlassian.net`, or from `JIRA_SITE`.
+
+**Scope.** Every query is limited to `projects=`, project keys joined with `+`, such as
+`projects=OPS+SUP`. For anything finer, set `JIRA_JQL` instead, such as
+`project in (OPS, SUP) AND labels != noise`. Give one or the other. Jira refuses a search with no
+bounds, so the JQL must name projects.
+
+**Options.**
+
+* `interval`: how often to poll, such as `interval=2m`. The default is 60s, and it can't be under
+  15s. Without `listen=`, it can't be over 30m, as a poll looks back at most an hour.
+* `sla`: the SLA fields whose breaches count, joined with `+`. The default is
+  `sla=Time to resolution`. An empty `sla=` turns SLAs off.
+* `waiting`: the status of requests waiting for your team. The default is
+  `waiting=Waiting for support`. An empty `waiting=` turns it off.
+* `listen`: an address for the webhook receiver, such as `listen=:8789`.
+* `url`: the API's base URL, in place of the site, such as
+  `url=https://api.atlassian.com/ex/jira/CLOUD_ID` for a scoped token.
+
+For example:
+
+    JIRA_EMAIL=me@example.com JIRA_API_TOKEN=... \
+      go run ./cmd/soundscape --source jira:example.atlassian.net,projects=OPS+SUP
+
+**Polling.** Each poll asks Jira for an approximate count of the requests waiting, and searches for
+open issues whose latest SLA cycle has breached (`"Time to resolution" = breached()`). Without
+`listen=`, it also searches for issues updated since the last good poll, plus one interval and a
+minute to spare, but never more than the last hour, and reads their changes and comments. An issue with more changes or comments than the search
+returns has the rest fetched. It uses the enhanced search API, `/rest/api/3/search/jql`, as the
+old one has gone.
+
+That's two or three requests a minute by default, well inside Jira's rate limits. A refused
+request is retried with backoff of up to five minutes, never sooner than `Retry-After` says. A
+rejected email or token, JQL Jira refuses, or a wrong site ends the run at startup with a hint.
+JQL is refused when `sla=` names a field the projects don't have, or `waiting=` a status they
+don't have, so a Jira Software project without Service Management needs `sla=,waiting=`. With
+both empty, a poll that has nothing else to ask counts the projects' issues, so startup still
+checks the setup.
+
+**Webhooks.** Polling hears an event up to one interval late. Webhooks hear it at once. Jira Cloud
+must reach soundscape, so give the `listen=` port a public HTTPS URL, through a tunnel or a
+reverse proxy. Choose a secret of 16 bytes or more and set it in `JIRA_WEBHOOK_SECRET`. It's
+never taken from `--source`, because the source is logged at startup. Then use one of these two.
+
+* An admin webhook, if you're a Jira admin. In Jira's settings, go to System, then WebHooks, and
+  create one. Set its URL to the tunnel's URL, set its Secret to the secret, and give it the same
+  JQL as the source. Choose the events for an issue created and updated, and a comment created.
+  Jira signs
+  each delivery with the secret, in `X-Hub-Signature`, and soundscape checks it.
+* Jira Automation rules, which a project admin can make. Make one rule for each event you want to
+  hear, with a trigger such as "Work item created", "Work item transitioned" or "Work item
+  commented", or a change to the Resolution field for resolved and reopened. Its action is "Send
+  web request", by POST to the tunnel's URL, with your own data as the body:
+
+      {"event": "created", "issue": "{{issue.key}}"}
+
+  `event` is `created`, `transitioned`, `commented`, `resolved` or `reopened`. Add a header
+  `X-Soundscape-Secret` set to the secret, and tick "Hidden" so the rule's audit log doesn't show
+  it. Basic auth with the secret as the password works too. A request may also carry an `"id"`,
+  and a repeated id counts once.
+
+Use one or the other for each event, not both, as soundscape can't tell an admin webhook and an
+Automation rule for the same change apart.
+
+**Nothing counts twice.** The five issue rates come from one place. Without `listen=`, polls count
+them. With `listen=`, only webhooks count them, and polls fetch just the levels and SLA breaches.
+So with `listen=` but no tunnel, or no webhook set up, the issue rates stay at 0. Every change and
+comment has its own key, so overlapping polls count it once, and so does a delivery Jira retries
+under the same `X-Atlassian-Webhook-Identifier`. Jira sends a comment twice, as `comment_created`
+and as an `issue_updated`; only `comment_created` counts. Polls count only events since soundscape
+started. A source that can't poll for over an hour misses what happened meanwhile.
+
+**Metrics.**
+
+* Events per second: `issues_created`, `issues_transitioned` (status changes),
+  `issues_commented`, `issues_resolved` (a resolution set) and `issues_reopened` (a resolution
+  cleared).
+* SLAs: `sla_breached_open`, the open issues breaching any `sla=` field, and `sla_breached`, the
+  issues newly in it, per second. Breaches already open at startup aren't counted as new.
+* `requests_waiting`: the issues in the `waiting=` status.
+* Diagnostics: `stale_s` (seconds since the last good poll), `poll_failures` (failed polls in a
+  row) and `webhooks_received` (authenticated deliveries per second, retries included).
+
+`mappings/jira.yaml` plays status changes as `activity`, comments as `flow`, open SLA breaches as
+`trouble` and new issues as `quirks`. Its ranges are placeholders.
+
 ### Replaying recordings
 
 `--source file:PATH` replays a recording of a source's metrics, through whichever mapping fits
@@ -390,7 +489,7 @@ They're combined before `smoothing` and `normalise`, and a metric a tick lacks c
   Names are lower-case letters, digits, `-` and `_`. With one source, `name=` changes nothing and
   metrics aren't prefixed, so every mapping and command line from before still works.
 * `--token` is refused with several sources. Each reads its own variable instead
-  (`SENTRY_AUTH_TOKEN`, `BETTERSTACK_API_TOKEN`, and so on). Two sources of one kind share those
+  (`SENTRY_AUTH_TOKEN`, `BETTERSTACK_API_TOKEN`, `JIRA_API_TOKEN`, and so on). Two sources of one kind share those
   variables, including `SENTRY_CLIENT_SECRET`, and need different `listen=` addresses.
 * `prometheus` can't be run with other sources, since its mapping holds queries, not metrics.
 * Sources tick at their own pace. A tick goes to the theme once every source has ticked again,
@@ -501,7 +600,7 @@ that builds without their dependencies:
 | `norecord` | the `file` output, recording WAV and MP3 |
 | `nostream` | the `stream` output |
 | `notelemetry` | the `file` source and the `telemetry` output |
-| `nobetterstack`, `nofastly`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
+| `nobetterstack`, `nofastly`, `nojira`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
 
     go build -tags nohue,nomidi -o soundscape ./cmd/soundscape
 
@@ -753,8 +852,8 @@ mapping can't change, so it isn't watched: `soundscape export` it to edit it.
 
 ## Current state
 
-* six data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
-  Sentry, and Better Stack Uptime monitors and incidents
+* seven data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
+  Sentry, Better Stack Uptime monitors and incidents, and Jira
 * source-independent themes: mappings bind source metrics to theme inputs, with exponential
   smoothing and log normalisation
 * a Poisson event scheduler: a sound's `rate` is an expected events/second, not a per-tick
