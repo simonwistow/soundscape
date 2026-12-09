@@ -8,7 +8,8 @@ Data flows source -> mapping -> theme:
 
 * A `source.Source` (`internal/source`, `internal/wikipedia`, `internal/prometheus`,
   `internal/fastly`, `internal/sentry`,
-  `internal/betterstack`, `internal/jira`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
+  `internal/betterstack`, `internal/jira`,
+  `internal/github`) emits a timestamped `map[string]float64` of raw metrics per tick. Sources
   log and retry transient failures themselves rather than returning them.
 * `internal/jira` is shaped like `internal/betterstack`: a seeding first poll, a poll loop with
   backoff, a one-second emit ticker and an optional webhook server. Its issue events come from

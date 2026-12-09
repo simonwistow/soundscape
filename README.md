@@ -106,6 +106,7 @@ path, e.g. to play the Wikipedia mapping against simulated data with `--source s
 | `sentry[:ORG][,project=a+b][,environment=e][,interval=30s][,listen=:8787][,url=URL]` | `mappings/sentry.yaml` | a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`; the organisation defaults to `SENTRY_ORG`; webhooks also need `SENTRY_CLIENT_SECRET`. See [Sentry](#sentry) |
 | `betterstack[:interval=30s][,team=t123][,listen=:8788]` | `mappings/betterstack.yaml` | an Uptime API token, from `BETTERSTACK_API_TOKEN` or `--token`; `listen` also needs `BETTERSTACK_WEBHOOK_SECRET`; see [Better Stack](#better-stack) |
 | `jira[:SITE][,projects=OPS+SUP][,interval=60s][,sla=...][,waiting=...][,listen=:8789][,url=URL]` | `mappings/jira.yaml` | an account's email in `JIRA_EMAIL` and an API token, from `JIRA_API_TOKEN` or `--token`; the site defaults to `JIRA_SITE`; `projects` or `JIRA_JQL`; `listen` also needs `JIRA_WEBHOOK_SECRET`; see [Jira](#jira) |
+| `github[:OWNER],repos=a+b[,branch=main][,interval=30s][,listen=:8790][,url=URL]` | `mappings/github.yaml` | a token that can read Actions, from `GITHUB_TOKEN` or `--token`; `listen` also needs `GITHUB_WEBHOOK_SECRET`; see [GitHub Actions](#github-actions) |
 | `file:PATH[,format=F][,loop=true][,speed=N]` | whichever fits its metrics, by `--mappings`; `apache` for an access log, `pcap` for a capture | a recording, a log or a capture; see [Replaying recordings](#replaying-recordings) |
 
 With no `--source`, a configured `FASTLY_SERVICE_ID` selects `fastly`, and otherwise the
@@ -128,6 +129,8 @@ simulation is used.
 * **jira**: Jira Cloud and Jira Service Management issues created, moved, commented on, resolved
   and reopened, with SLA breaches and requests waiting, polled every minute, with optional
   webhooks or Automation rules for events as they happen; see below.
+* **github**: GitHub Actions workflow runs in a list of repos, polled every 30 seconds, with
+  optional webhooks for runs as they happen; see below.
 * **file**: replays recorded telemetry; see below.
 
 ### Sentry
@@ -379,6 +382,82 @@ started. A source that can't poll for over an hour misses what happened meanwhil
 `mappings/jira.yaml` plays status changes as `activity`, comments as `flow`, open SLA breaches as
 `trouble` and new issues as `quirks`. Its ranges are placeholders.
 
+### GitHub Actions
+
+`--source github` watches GitHub Actions in a list of repos. It holds the runs queued and in
+progress as levels, turns runs succeeding and failing into per-second rates, and notes which
+repos' watched branch is red.
+
+    GITHUB_TOKEN=... go run ./cmd/soundscape \
+      --source github:acme,repos=api+web+docs
+
+**Token.** It needs a token from `GITHUB_TOKEN` or `--token`. A fine-grained personal access
+token with read access to Actions (and the metadata that comes with it) on the repos is enough.
+An organisation may need to approve fine-grained tokens before they work. GitHub answers 404,
+not 403, for a private repo the token can't see, so a 404 at startup usually means the token
+lacks access rather than a misspelt name. A classic token needs the `repo` scope for private
+repos.
+
+**Options.**
+
+* `repos`: the repos to watch, joined with `+`. Each is a name, under the `OWNER` target, or
+  `owner/name`. There's no default list.
+* `branch`: the branch whose builds can go red, in every repo. Without it, each repo's default
+  branch is watched.
+* `interval`: how often to poll, such as `interval=1m`. The default is 30s, and it can't be under
+  10s.
+* `listen`: an address for the webhook receiver, such as `listen=:8790`.
+* `url`: the API's base URL, which defaults to `https://api.github.com`.
+
+**Polling.** Each poll makes two calls per repo, one after the other: the newest 50 runs on any
+branch, and the watched branch's newest 50 completed runs. Each call sends the ETag of the
+last answer, and GitHub doesn't count a 304 (nothing changed) against the rate limit. A busy repo
+changes its runs often, so most polls of it still cost a request. Seven repos every 30 seconds is
+at most 1,680 requests an hour, well under the 5,000 a token gets. The source honours
+`retry-after`, waits for the reset when no requests are left, and otherwise backs off for at
+least a minute after a 403 or 429. That includes a 403 whose message says it's a secondary rate
+limit. At startup, any other 403 ends the run, as it usually means the token lacks access.
+
+**Webhooks.** Polling sees a run up to one interval late. With a webhook, it counts at once:
+
+1. Choose a secret of 16 bytes or more, and set it in `GITHUB_WEBHOOK_SECRET`. It's never taken
+   from `--source`, because the source is logged at startup.
+2. Run with `listen=`, such as `--source github:acme,repos=api,listen=:8790`, and give
+   that port a public HTTPS URL, through a tunnel or a reverse proxy. GitHub can't reach a laptop
+   behind NAT without one.
+3. Add a webhook to each repo, or one to the organisation, which needs a repo admin or an
+   organisation owner. Set its payload URL to the tunnel's URL, its content type to
+   `application/json`, and its secret to the same secret. Choose individual events: Workflow
+   runs, Workflow jobs and Check suites.
+
+Every delivery must be signed (`X-Hub-Signature-256`), and only the watched repos count. A run
+counts once, whether the webhook or the poll sees it first, and a redelivery counts once. Every
+signed delivery gets 204, even one soundscape ignores.
+
+**Metrics.**
+
+* Levels from the last poll, moved at once by webhooks: `runs_queued` and `runs_in_progress`, on
+  any branch, among each repo's newest 50 runs.
+* `branches_red`: how many repos' watched branch is red. A branch is red while any workflow's
+  latest run that passed or failed has failed, timed out or failed to start. A cancelled or
+  skipped run leaves it as it was. A pull request from a fork's branch of the same name isn't a
+  build of the watched branch, so it never turns it red.
+* `red_for_s`: how long the branch red longest has been red, from the oldest of its failures in
+  a row. It only sees the newest 50 completed runs, so it can fall short.
+* Events per second: `runs_succeeded` and `runs_failed`. Runs already finished at startup aren't
+  counted. With webhooks, check suites from CI apps other than GitHub Actions count as runs too.
+* Webhooks only: `jobs_started` and `jobs_failed`, per second.
+* Diagnostics: `stale_s` (seconds since the last good poll), `poll_failures` (failed polls in a
+  row) and `webhooks_received` (signed deliveries per second).
+
+The source waits for one good poll before its first tick. A rejected token, a repo it can't see
+or a wrong `url` ends the run with a hint. Any other failure, at startup or later, is retried
+with backoff of up to five minutes. Later failures keep the last good values.
+
+`mappings/github.yaml` plays runs in progress as `activity`, queued runs as `flow`, red branches
+as `trouble` and failed runs as `quirks`. Any red branch is full `trouble`. Its other ranges are
+placeholders.
+
 ### Replaying recordings
 
 `--source file:PATH` replays a recording of a source's metrics, through whichever mapping fits
@@ -600,7 +679,7 @@ that builds without their dependencies:
 | `norecord` | the `file` output, recording WAV and MP3 |
 | `nostream` | the `stream` output |
 | `notelemetry` | the `file` source and the `telemetry` output |
-| `nobetterstack`, `nofastly`, `nojira`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
+| `nobetterstack`, `nofastly`, `nogithub`, `nojira`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
 
     go build -tags nohue,nomidi -o soundscape ./cmd/soundscape
 
@@ -852,8 +931,8 @@ mapping can't change, so it isn't watched: `soundscape export` it to edit it.
 
 ## Current state
 
-* seven data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
-  Sentry, Better Stack Uptime monitors and incidents, and Jira
+* eight data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
+  Sentry, Better Stack Uptime monitors and incidents, Jira, and GitHub Actions
 * source-independent themes: mappings bind source metrics to theme inputs, with exponential
   smoothing and log normalisation
 * a Poisson event scheduler: a sound's `rate` is an expected events/second, not a per-tick
@@ -886,6 +965,7 @@ real recordings are ready:
     internal/fastly      Fastly real-time API source
     internal/sentry      Sentry events API and webhook source
     internal/betterstack Better Stack Uptime source: REST polling and incident webhooks
+    internal/github      GitHub Actions source: workflow run polling and signed webhooks
     internal/mapping     mapping files: source metrics -> conditioned theme inputs
     internal/assets      finds themes and mappings, on disk or built in, and exports them
     internal/metrics     smoothing and normalisation

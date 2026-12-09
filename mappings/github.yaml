@@ -1,0 +1,39 @@
+# GitHub Actions workflow runs -> theme inputs.
+#
+# Needs a token that can read Actions on the repos (--token or
+# GITHUB_TOKEN); a fine-grained token with Actions: read is enough.
+# Select it with --source github:OWNER,repos=api+web, or name each repo
+# as owner/name. Each repo's default branch is watched for red builds
+# unless branch= names another. interval is 30s by default, and at least
+# 10s. For runs as they happen, add listen=:8790, set
+# GITHUB_WEBHOOK_SECRET (16 bytes or more), and add a repo or
+# organisation webhook for workflow runs, workflow jobs and check
+# suites; see README.md.
+#
+# Metric names:
+#   runs_queued, runs_in_progress, branches_red, red_for_s (levels),
+#   runs_succeeded, runs_failed, jobs_started, jobs_failed,
+#   webhooks_received (events per second; jobs only with webhooks),
+#   stale_s, poll_failures.
+#
+# The ranges are placeholders, so tune normalise to your own repos.
+
+inputs:
+  activity:
+    metric: runs_in_progress
+    smoothing: 10
+    normalise: { min: 0, max: 5 }
+
+  flow:
+    metric: runs_queued
+    smoothing: 10
+    normalise: { min: 0, max: 5 }
+
+  # Any red branch is full trouble: the count clamps to 1.
+  trouble:
+    metric: branches_red
+    smoothing: 5
+
+  quirks:
+    metric: runs_failed
+    smoothing: 1
