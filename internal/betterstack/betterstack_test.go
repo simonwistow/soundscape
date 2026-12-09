@@ -3,6 +3,7 @@ package betterstack
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -315,5 +316,28 @@ func TestRunStoppedDuringFirstPollRetryReturnsNil(t *testing.T) {
 	}
 	if err := src.Run(ctx, func(int64, map[string]float64) { t.Error("emitted before a good poll") }); err != nil {
 		t.Errorf("Run = %v, want nil", err)
+	}
+}
+
+// Metrics names exactly what a tick holds, with webhooks on.
+func TestMetricsNameEverySnapshotKey(t *testing.T) {
+	f, c := newFake(t)
+	f.monitors = []string{"up"}
+	r, err := c.poll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := newState()
+	st.apply(r, t0)
+	m := st.snapshot(t0, 1)
+	for k := range m {
+		if !slices.Contains(Metrics, k) {
+			t.Errorf("a tick holds %q, which isn't in Metrics", k)
+		}
+	}
+	for _, k := range Metrics {
+		if _, ok := m[k]; !ok {
+			t.Errorf("Metrics names %q, which a tick doesn't hold", k)
+		}
 	}
 }

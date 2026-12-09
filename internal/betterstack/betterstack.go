@@ -50,6 +50,19 @@ import (
 	"github.com/simonwistow/soundscape/internal/source"
 )
 
+// Metrics names every metric the source emits, as the package doc
+// describes them.
+var Metrics = []string{
+	"monitors_total", "monitors_up", "monitors_down", "monitors_validating",
+	"monitors_paused", "monitors_pending", "monitors_maintenance",
+	"heartbeats_total", "heartbeats_up", "heartbeats_down", "heartbeats_validating",
+	"heartbeats_paused", "heartbeats_pending", "heartbeats_maintenance",
+	"incidents_open", "incidents_open_unacknowledged", "incidents_open_acknowledged",
+	"incidents_open_validating",
+	"incidents_started", "incidents_acknowledged", "incidents_resolved", "incidents_reopened",
+	"webhooks_received", "stale_s", "poll_failures",
+}
+
 // maxBackoff caps the wait after failed polls.
 const maxBackoff = 5 * time.Minute
 
