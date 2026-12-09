@@ -335,3 +335,62 @@ func TestMoodDroppedWithMood(t *testing.T) {
 		t.Fatalf("a new mood reads %v, want calm (1, 0, 0)", v)
 	}
 }
+
+// play plays one second of a mood run with the inputs given, which may
+// leave threat out, and returns the mood's values.
+func (r *moodRun) play(inputs map[string]float64) [3]float64 {
+	r.engine.Process(1000+r.next, inputs)
+	r.next++
+	return r.values()
+}
+
+// A mapping that doesn't bind the mood's threat input leaves the mood
+// silent, and its timers where they were.
+func TestMoodSilentWithoutThreat(t *testing.T) {
+	r := newMoodRun(testMood())
+	for i := 0; i < 5; i++ {
+		if v := r.play(map[string]float64{"recovering": 1}); !near(v, [3]float64{}) {
+			t.Fatalf("at %ds without threat the mood is %v, want silent", i, v)
+		}
+	}
+
+	// Threat on for 10 seconds, then gone for 30: the confirm timer
+	// waits, and carries on when threat comes back.
+	r = newMoodRun(testMood())
+	r.until(9, 1, 0)
+	for i := 0; i < 30; i++ {
+		if v := r.play(map[string]float64{}); !near(v, [3]float64{}) {
+			t.Fatalf("with threat gone the mood is %v, want silent", v)
+		}
+	}
+	r.wantState(t, "mood_calm")
+	r.play(map[string]float64{"threat": 1})
+	r.play(map[string]float64{"threat": 1})
+	r.play(map[string]float64{"threat": 1})
+	r.play(map[string]float64{"threat": 1})
+	r.play(map[string]float64{"threat": 1})
+	r.wantState(t, "mood_calm")
+	r.play(map[string]float64{"threat": 1})
+	r.wantState(t, "mood_threat")
+}
+
+// When threat appears, the mood fades in, calm, over crossfade seconds.
+func TestMoodFadesInWhenThreatAppears(t *testing.T) {
+	r := newMoodRun(testMood())
+	r.play(map[string]float64{})
+	for i := 1; i <= 10; i++ {
+		v := r.play(map[string]float64{"threat": 0})
+		want := [3]float64{math.Min(1, float64(i)/8), 0, 0}
+		if !near(v, want) {
+			t.Fatalf("%ds after threat appeared the mood is %v, want %v", i, v, want)
+		}
+	}
+}
+
+// Threat bound but at 0 is calm at once, as before.
+func TestMoodCalmWithThreatAtZero(t *testing.T) {
+	r := newMoodRun(testMood())
+	if v := r.play(map[string]float64{"threat": 0}); !near(v, [3]float64{1, 0, 0}) {
+		t.Fatalf("with threat at 0 the mood is %v, want calm", v)
+	}
+}

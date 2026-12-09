@@ -28,8 +28,10 @@ import (
 //
 // The mood starts calm. It provides three inputs, mood_calm, mood_threat
 // and mood_recovering, for sounds such as sample_loop beds to follow.
-// Each is from 0 to 1, and their squares always sum to 1, so three beds
-// with the same gain crossfade at equal power.
+// Each is from 0 to 1, and their squares sum to 1, so three beds with the
+// same gain crossfade at equal power. While the threat input is missing
+// from the mapping, all three are 0, so a theme's beds are silent with a
+// mapping that doesn't bind it.
 type Mood struct {
 	Threat     string  `yaml:"threat"`
 	Recovering string  `yaml:"recovering"`
@@ -60,10 +62,15 @@ type moodState struct {
 
 	// weights is how far each mood has faded in; they sum to 1.
 	weights [3]float64
+
+	// level is how far the mood as a whole has faded in, from 0 to 1. It
+	// drops to 0 while threat is missing, and fades in again over
+	// crossfade once it's back.
+	level float64
 }
 
 func newMoodState() *moodState {
-	return &moodState{current: moodCalm, threatFor: -1, clearFor: -1, quietFor: -1, weights: [3]float64{1, 0, 0}}
+	return &moodState{current: moodCalm, threatFor: -1, clearFor: -1, quietFor: -1, weights: [3]float64{1, 0, 0}, level: 1}
 }
 
 // since advances a timer by dt while on, starting it from 0, and stops it
@@ -81,6 +88,11 @@ func since(timer *float64, on bool, dt float64) {
 
 // applyMood advances the mood by dt seconds and returns inputs with its
 // values added, leaving inputs itself alone.
+//
+// While the threat input is missing, as it is under a mapping that
+// doesn't bind it, the mood is silent: all three values are 0, and its
+// state waits where it was. The mapping always provides every input it
+// binds, so this lasts as long as the mapping does.
 func (e *Engine) applyMood(inputs map[string]float64, dt float64) map[string]float64 {
 	m := e.theme.Mood
 	if m == nil {
@@ -91,6 +103,19 @@ func (e *Engine) applyMood(inputs map[string]float64, dt float64) map[string]flo
 		st = newMoodState()
 		e.mood = st
 	}
+
+	all := make(map[string]float64, len(inputs)+len(MoodInputs))
+	for k, v := range inputs {
+		all[k] = v
+	}
+	if _, ok := inputs[m.Threat]; !ok {
+		st.level = 0
+		for _, name := range MoodInputs {
+			all[name] = 0
+		}
+		return all
+	}
+	st.level = metrics.Clamp(st.level+dt/m.Crossfade, 0, 1)
 
 	threat := metrics.Clamp(inputs[m.Threat], 0, 1) >= m.Threshold
 	recovering := m.Recovering != "" && metrics.Clamp(inputs[m.Recovering], 0, 1) >= m.Threshold
@@ -140,15 +165,11 @@ func (e *Engine) applyMood(inputs map[string]float64, dt float64) map[string]flo
 		total += st.weights[i]
 	}
 
-	all := make(map[string]float64, len(inputs)+len(MoodInputs))
-	for k, v := range inputs {
-		all[k] = v
-	}
 	for i, name := range MoodInputs {
 		st.weights[i] /= total
 		// The sample player's gain is linear, so the square root of each
 		// weight makes an equal-power crossfade.
-		all[name] = math.Sqrt(st.weights[i])
+		all[name] = math.Sqrt(st.weights[i]) * st.level
 	}
 	return all
 }
