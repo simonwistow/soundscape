@@ -120,3 +120,25 @@ sounds: []
 		t.Fatal("expected an error for the misspelt confirm")
 	}
 }
+
+func TestLoadOptionalInputs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.yaml")
+	yaml := `
+name: test
+optional_inputs: [fatal]
+sounds:
+  - name: raven
+    type: continuous
+    input: fatal
+`
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	th, err := Load(assets.Disk{}, path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(th.OptionalInputs) != 1 || th.OptionalInputs[0] != "fatal" {
+		t.Errorf("OptionalInputs = %v, want [fatal]", th.OptionalInputs)
+	}
+}

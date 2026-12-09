@@ -380,11 +380,12 @@ func checkMappingSources(m mapping.Mapping, sources []source.Named) []error {
 	return nil
 }
 
-// warnUnbound logs theme inputs the mapping doesn't provide. They aren't
+// warnUnbound logs the theme's required inputs the mapping doesn't
+// provide; optional ones are left unbound by design. They aren't
 // fatal - a mapping may reasonably have nothing for, say, "quirks" - but
 // those sounds will sit at their minimum.
 func warnUnbound(m mapping.Mapping, th theme.Theme) {
-	if missing := mapping.Unbound(m, theme.Inputs(th)); len(missing) > 0 {
+	if missing := mapping.Unbound(m, theme.Required(th)); len(missing) > 0 {
 		log.Printf("warning: theme %q uses inputs the mapping doesn't provide (they'll read as 0): %s",
 			th.Name, strings.Join(missing, ", "))
 	}

@@ -73,8 +73,8 @@ func noArgs(name string, run func() error) func([]string) error {
 // runValidate implements `soundscape validate [--source S ...] [--mappings
 // M] [--lights FILE] <theme>`: load the theme, by name or path, and report
 // every problem theme.Validate finds, plus, with --source or --mappings,
-// the mapping's own problems, whether it suits the sources, and any theme
-// inputs it leaves unbound, and with --lights, the lights file's. The
+// the mapping's own problems, whether it suits the sources, and any required
+// theme inputs it leaves unbound, and with --lights, the lights file's. The
 // mapping is picked as for a run. Fails if anything is found.
 func runValidate(args []string) error {
 	fs := cli.FlagSet("validate")
@@ -126,7 +126,7 @@ func runValidate(args []string) error {
 			issues = append(issues, fmt.Errorf("%s: %w", mappingPath, issue))
 		}
 		checkedMapping = m
-		for _, name := range mapping.Unbound(m, theme.Inputs(th)) {
+		for _, name := range mapping.Unbound(m, theme.Required(th)) {
 			issues = append(issues, fmt.Errorf("input %q is used by the theme but not provided by %s", name, mappingPath))
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,11 +35,16 @@ const maxTickSeconds = 10.0
 // for sounds to use alongside the rest (see weather.go), and a mood turns
 // two of them into inputs for music that suits how things are going (see
 // mood.go).
+//
+// OptionalInputs names inputs a mapping may leave out, such as ones only
+// some sources can provide. Sounds on one that isn't bound stay at their
+// minimum, so they're silent if that's 0.
 type Theme struct {
-	Name    string    `yaml:"name"`
-	Weather []Weather `yaml:"weather"`
-	Mood    *Mood     `yaml:"mood"`
-	Sounds  []Sound   `yaml:"sounds"`
+	Name           string    `yaml:"name"`
+	OptionalInputs []string  `yaml:"optional_inputs"`
+	Weather        []Weather `yaml:"weather"`
+	Mood           *Mood     `yaml:"mood"`
+	Sounds         []Sound   `yaml:"sounds"`
 
 	// Files is where the theme's sample groups are: on disk (nil), or
 	// built into the binary.
@@ -242,6 +248,18 @@ func Inputs(t Theme) []string {
 	}
 	for _, sound := range t.Sounds {
 		use(sound.Input)
+	}
+	return names
+}
+
+// Required returns the inputs a mapping must provide: Inputs, apart from
+// the theme's optional ones.
+func Required(t Theme) []string {
+	var names []string
+	for _, name := range Inputs(t) {
+		if !slices.Contains(t.OptionalInputs, name) {
+			names = append(names, name)
+		}
 	}
 	return names
 }

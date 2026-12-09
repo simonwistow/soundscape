@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -357,5 +358,21 @@ func TestEngineSelectsProgramsBeforeNotesAndAfterReload(t *testing.T) {
 	engine.Process(1002, map[string]float64{"activity": 1})
 	if p, ok := out.events[0].(event.Program); !ok || p.Program != 12 {
 		t.Fatalf("first event after reload = %v, want the new program", out.events[0])
+	}
+}
+
+func TestRequiredLeavesOutOptionalInputs(t *testing.T) {
+	th := Theme{
+		Name:           "test",
+		OptionalInputs: []string{"threat", "fatal"},
+		Mood:           &Mood{Threat: "threat", Recovering: "recovering"},
+		Sounds: []Sound{
+			{Name: "a", Input: "activity"},
+			{Name: "b", Input: "fatal"},
+			{Name: "c", Input: "mood_calm"},
+		},
+	}
+	if got, want := Required(th), []string{"recovering", "activity"}; !slices.Equal(got, want) {
+		t.Errorf("Required = %v, want %v", got, want)
 	}
 }

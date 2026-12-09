@@ -242,3 +242,23 @@ func TestValidateMood(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateOptionalInputs(t *testing.T) {
+	gauge := func(name, input string) Sound {
+		return Sound{Name: name, Type: "continuous", Input: input, Controller: 1}
+	}
+	th := Theme{Name: "test", Sounds: []Sound{gauge("a", "activity"), gauge("b", "fatal")}}
+
+	th.OptionalInputs = []string{"fatal"}
+	if errs := Validate(th); len(errs) != 0 {
+		t.Errorf("an optional input a sound uses: %v", errs)
+	}
+	th.OptionalInputs = []string{"fatal", "unused"}
+	if errs := Validate(th); !containsMsg(errs, `optional input "unused" isn't used`) {
+		t.Errorf("an optional input nothing uses: %v", errs)
+	}
+	th.OptionalInputs = []string{"fatal", "fatal"}
+	if errs := Validate(th); !containsMsg(errs, `optional input "fatal" is listed twice`) {
+		t.Errorf("an optional input listed twice: %v", errs)
+	}
+}

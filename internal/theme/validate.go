@@ -31,7 +31,7 @@ func (e ValidationError) Error() string {
 // sample_group directories that don't exist or have no .wav files.
 //
 // Whether a theme's inputs are actually provided depends on the mapping
-// it's played with; see mapping.Unbound.
+// it's played with; see mapping.Unbound and Required.
 //
 // It intentionally does not flag an inverted min_value/max_value on a
 // continuous sound: that's how two sample_loop sounds are set up to
@@ -49,6 +49,7 @@ func Validate(t Theme) []error {
 	errs = append(errs, validatePrograms(t)...)
 	errs = append(errs, validateWeather(t)...)
 	errs = append(errs, validateMood(t)...)
+	errs = append(errs, validateOptional(t)...)
 
 	soundNames := make(map[string]bool)
 	for _, snd := range t.Sounds {
@@ -81,6 +82,25 @@ func Validate(t Theme) []error {
 		}
 	}
 
+	return errs
+}
+
+// validateOptional checks that each optional input is one the theme uses,
+// and is listed once.
+func validateOptional(t Theme) []error {
+	var errs []error
+	used := Inputs(t)
+	seen := make(map[string]bool)
+	for _, name := range t.OptionalInputs {
+		switch {
+		case seen[name]:
+			errs = append(errs, ValidationError{Msg: fmt.Sprintf("optional input %q is listed twice", name)})
+		case !slices.Contains(used, name):
+			errs = append(errs, ValidationError{Msg: fmt.Sprintf(
+				"optional input %q isn't used by any sound, weather or mood", name)})
+		}
+		seen[name] = true
+	}
 	return errs
 }
 
