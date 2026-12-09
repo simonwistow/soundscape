@@ -56,15 +56,19 @@ type payload struct {
 	Action string `json:"action"`
 	Data   struct {
 		Issue struct {
-			Substatus string `json:"substatus"`
-			Project   struct {
+			Substatus     string `json:"substatus"`
+			IssueCategory string `json:"issueCategory"`
+			IssueType     string `json:"issueType"`
+			Project       struct {
 				ID   flexID `json:"id"`
 				Slug string `json:"slug"`
 			} `json:"project"`
 		} `json:"issue"`
 		Error struct {
-			Level   string `json:"level"`
-			Project flexID `json:"project"`
+			Title     string    `json:"title"`
+			Level     string    `json:"level"`
+			Project   flexID    `json:"project"`
+			Exception exception `json:"exception"`
 		} `json:"error"`
 		Event struct {
 			Level string `json:"level"`
@@ -73,6 +77,28 @@ type payload struct {
 			ID flexID `json:"id"`
 		} `json:"metric_alert"`
 	} `json:"data"`
+}
+
+// exception holds only whether each exception was handled. Its tags and
+// the rest are left undecoded, as Sentry sends them in more than one shape.
+type exception struct {
+	Values []struct {
+		Mechanism *struct {
+			Handled *bool `json:"handled"`
+		} `json:"mechanism"`
+	} `json:"values"`
+}
+
+// unhandled reports whether any exception has a mechanism that says it
+// wasn't handled. A message event, or one with no mechanism, counts as
+// handled.
+func (e exception) unhandled() bool {
+	for _, v := range e.Values {
+		if m := v.Mechanism; m != nil && m.Handled != nil && !*m.Handled {
+			return true
+		}
+	}
+	return false
 }
 
 // flexID is an id that Sentry sends as a string in some payloads and a
@@ -179,6 +205,10 @@ func (h *webhooks) duplicate(id string) bool {
 func (h *webhooks) apply(resource string, p *payload) {
 	switch resource {
 	case "issue":
+		if p.Data.Issue.IssueCategory == "outage" {
+			h.outage(p)
+			return
+		}
 		switch {
 		case p.Action == "created":
 			h.counts["issues_new"]++
@@ -194,6 +224,12 @@ func (h *webhooks) apply(resource string, p *payload) {
 			h.counts["error_events"]++
 			if lvl := p.Data.Error.Level; errorLevels[lvl] {
 				h.counts["error_events_"+lvl]++
+			}
+			if p.Data.Error.Exception.unhandled() {
+				h.counts["error_events_unhandled"]++
+			}
+			for k, v := range classify(p.Data.Error.Title) {
+				h.counts[k] += v
 			}
 		}
 	case "event_alert":
@@ -216,6 +252,26 @@ func (h *webhooks) apply(resource string, p *payload) {
 		case "resolved":
 			delete(h.critical, id)
 			delete(h.warning, id)
+		}
+	}
+}
+
+// outage counts an issue in the outage category, which uptime and cron
+// monitors raise, apart from other issues. An outage that starts or comes
+// back counts as a failure; only an uptime monitor's counts as a recovery
+// when it resolves. The caller holds mu.
+func (h *webhooks) outage(p *payload) {
+	failed := p.Action == "created" || (p.Action == "unresolved" && p.Data.Issue.Substatus == "regressed")
+	switch p.Data.Issue.IssueType {
+	case "uptime_domain_failure":
+		if failed {
+			h.counts["uptime_failures"]++
+		} else if p.Action == "resolved" {
+			h.counts["uptime_recoveries"]++
+		}
+	case "monitor_check_in_failure":
+		if failed {
+			h.counts["cron_failures"]++
 		}
 	}
 }

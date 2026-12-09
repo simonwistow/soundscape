@@ -491,3 +491,92 @@ func TestRunSpreadsStartupWebhooksOverStartup(t *testing.T) {
 		t.Errorf("issues_new = %v, want %v (%d webhooks over 100s of startup)", got, want, delivered)
 	}
 }
+
+// An error event counts as unhandled when any of its exceptions has a
+// mechanism with handled false. The bodies follow the example in Sentry's
+// error webhook docs.
+func TestUnhandledErrorWebhooks(t *testing.T) {
+	const tags = `"tags":[["browser","Chrome 75.0.3770"],["level","error"]]`
+	for _, tc := range []struct {
+		name      string
+		exception string
+		tags      string
+		unhandled bool
+	}{
+		{name: "handled false", exception: `{"values":[{"type":"ReferenceError","value":"blooopy is not defined","mechanism":{"type":"onerror","handled":false}}]}`, tags: tags, unhandled: true},
+		{name: "handled true", exception: `{"values":[{"type":"ReferenceError","mechanism":{"type":"generic","handled":true}}]}`, tags: tags},
+		{name: "no exception", exception: `null`, tags: tags},
+		{name: "no mechanism", exception: `{"values":[{"type":"ReferenceError"}]}`, tags: tags},
+		{name: "one of two unhandled", exception: `{"values":[{"mechanism":{"handled":true}},{"mechanism":{"handled":false}}]}`, tags: tags, unhandled: true},
+		{name: "tags as objects", exception: `{"values":[{"mechanism":{"handled":false}}]}`, tags: `"tags":[{"key":"level","value":"error"}]`, unhandled: true},
+	} {
+		h, _ := newTestHooks()
+		body := fmt.Sprintf(`{"action":"created","data":{"error":{"title":"ReferenceError: blooopy is not defined","level":"error","project":7,"exception":%s,%s}}}`, tc.exception, tc.tags)
+		if got := deliver(t, h, "error", "", body); got != http.StatusOK {
+			t.Errorf("%s: error webhook = %d, want 200", tc.name, got)
+		}
+		want := map[string]float64{"error_events": 1, "error_events_error": 1}
+		if tc.unhandled {
+			want["error_events_unhandled"] = 1
+		}
+		if got := h.flush(1); !equal(got, want) {
+			t.Errorf("%s: flush = %v, want %v", tc.name, got, want)
+		}
+	}
+}
+
+// Uptime and cron monitors raise issues in the outage category. They
+// count apart from other issues, so a downtime isn't also heard as a new
+// bug.
+func TestOutageIssueWebhooks(t *testing.T) {
+	const uptime, cron = "uptime_domain_failure", "monitor_check_in_failure"
+	for _, tc := range []struct {
+		issueType, action, substatus string
+		want                         string
+	}{
+		{issueType: uptime, action: "created", substatus: "new", want: "uptime_failures"},
+		{issueType: uptime, action: "unresolved", substatus: "regressed", want: "uptime_failures"},
+		{issueType: uptime, action: "resolved", want: "uptime_recoveries"},
+		{issueType: uptime, action: "unresolved", substatus: "ongoing"},
+		{issueType: uptime, action: "unresolved", substatus: "escalating"},
+		{issueType: uptime, action: "assigned"},
+		{issueType: cron, action: "created", substatus: "new", want: "cron_failures"},
+		{issueType: cron, action: "unresolved", substatus: "regressed", want: "cron_failures"},
+		{issueType: cron, action: "resolved"},
+		{issueType: cron, action: "assigned"},
+		{issueType: "some_future_outage", action: "created"},
+	} {
+		h, _ := newTestHooks()
+		body := fmt.Sprintf(`{"action":%q,"data":{"issue":{"id":"1170820242","title":"Downtime detected for https://example.com","issueCategory":"outage","issueType":%q,"substatus":%q,"project":{"id":"1","slug":"web"}}}}`,
+			tc.action, tc.issueType, tc.substatus)
+		if got := deliver(t, h, "issue", "", body); got != http.StatusOK {
+			t.Errorf("%s %s/%s = %d, want 200", tc.issueType, tc.action, tc.substatus, got)
+		}
+		want := map[string]float64{}
+		if tc.want != "" {
+			want[tc.want] = 1
+		}
+		if got := h.flush(1); !equal(got, want) {
+			t.Errorf("%s %s/%s flush = %v, want %v", tc.issueType, tc.action, tc.substatus, got, want)
+		}
+	}
+
+	// An issue in the error category still counts as before.
+	h, _ := newTestHooks()
+	deliver(t, h, "issue", "", `{"action":"created","data":{"issue":{"issueCategory":"error","issueType":"error","substatus":"new"}}}`)
+	if got, want := h.flush(1), map[string]float64{"issues_new": 1}; !equal(got, want) {
+		t.Errorf("error-category issue created flush = %v, want %v", got, want)
+	}
+}
+
+func TestScheduledCommandErrorWebhook(t *testing.T) {
+	h, _ := newTestHooks()
+	body := `{"action":"created","data":{"error":{"title":"Exception: Scheduled command ['/usr/bin/php8.4' 'artisan' hubspot:check-connection] failed with exit code [1].","level":"error","project":7}}}`
+	if got := deliver(t, h, "error", "", body); got != http.StatusOK {
+		t.Fatalf("error webhook = %d, want 200", got)
+	}
+	want := map[string]float64{"error_events": 1, "error_events_error": 1, "cron_failures": 1}
+	if got := h.flush(1); !equal(got, want) {
+		t.Errorf("flush = %v, want %v", got, want)
+	}
+}

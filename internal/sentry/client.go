@@ -112,11 +112,19 @@ func (s *Source) fetch(ctx context.Context, q query) (response, http.Header, err
 	for _, e := range s.Environments {
 		params.Add("environment", e)
 	}
-	u := s.BaseURL + "/api/0/organizations/" + url.PathEscape(s.Org) + "/events-timeseries/?" + params.Encode()
+	var r response
+	h, err := s.get(ctx, "events-timeseries", params, &r)
+	return r, h, err
+}
+
+// get makes one request to an organisation endpoint and decodes its JSON
+// into v.
+func (s *Source) get(ctx context.Context, endpoint string, params url.Values, v any) (http.Header, error) {
+	u := s.BaseURL + "/api/0/organizations/" + url.PathEscape(s.Org) + "/" + endpoint + "/?" + params.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return response{}, nil, err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	req.Header.Set("Accept", "application/json")
@@ -128,21 +136,20 @@ func (s *Source) fetch(ctx context.Context, q query) (response, http.Header, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return response{}, nil, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return response{}, resp.Header, err
+		return resp.Header, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return response{}, resp.Header, &statusError{Status: resp.StatusCode, Detail: detail(body)}
+		return resp.Header, &statusError{Status: resp.StatusCode, Detail: detail(body)}
 	}
-	var r response
-	if err := json.Unmarshal(body, &r); err != nil {
-		return response{}, resp.Header, fmt.Errorf("decoding Sentry's response: %w", err)
+	if err := json.Unmarshal(body, v); err != nil {
+		return resp.Header, fmt.Errorf("decoding Sentry's response: %w", err)
 	}
-	return r, resp.Header, nil
+	return resp.Header, nil
 }
 
 // detail is an error body's detail field, if it has a string one.

@@ -38,10 +38,11 @@ func TestMetricsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := f.Doc.Text()
+	levels := []string{"fatal", "error", "warning", "info", "debug"}
 	for _, name := range Metrics {
 		documented := strings.Contains(doc, "\t"+name+" ")
 		// error_events_fatal and its siblings share one line.
-		if level, ok := strings.CutPrefix(name, "error_events_"); ok {
+		if level, ok := strings.CutPrefix(name, "error_events_"); ok && slices.Contains(levels, level) {
 			documented = strings.Contains(doc, "error_events_LEVEL") && strings.Contains(doc, level)
 		}
 		if !documented {

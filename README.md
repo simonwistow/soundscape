@@ -164,6 +164,29 @@ Webhooks are org-wide: `project=` and `environment=` filter only the polled valu
 alerts are held in memory, so `alerts_critical` and `alerts_warning` start at 0 again after a
 restart, until Sentry next sends each alert. An alert not heard of for six hours is dropped.
 
+Sentry sends `error` webhooks only on a Business or Enterprise plan. Without them, every metric
+below that comes from error events stays at 0. The issue webhooks and the polled values still work.
+
+Uptime and cron monitors raise issues in Sentry's outage category. These count in
+`uptime_failures`, `uptime_recoveries` and `cron_failures`, not in the `issues_` rates, so a
+downtime isn't also heard as a new bug.
+
+Some metrics read an error event's title. Each is one rule, and the rules are independent, so one
+event can count in several:
+
+* "failed after 3 attempts", as a client that retries another service might report, counts in
+  `upstream_failures`, and its attempts in `upstream_attempts` (at most 20 an event).
+* "timed out" or "timeout" anywhere counts in `timeouts`.
+* "Scheduled command [...] failed with exit code [1]", as Laravel reports a failed scheduled
+  task, counts in `cron_failures`.
+
+They are heuristics, fitted to titles seen in real organisations.
+
+After each good poll the source also reads the organisation's uptime and cron monitors, for
+`uptime_down` and `crons_failing`. These need only `org:read`, not webhooks, and follow `project=`
+and `environment=`. Sentry's uptime endpoint is still experimental, so both are best-effort: a
+failure is logged once, the last value is held, and a value is left out until its first good poll.
+
 The source's metrics are these. `mappings/sentry.yaml` uses `transactions`, `spans`, `errors`
 and `issues_new`; the others are there for your own mappings.
 
@@ -180,11 +203,20 @@ and `issues_new`; the others are there for your own mappings.
 | `issues_regressed` | webhooks | resolved issues that came back, a second |
 | `issues_escalating` | webhooks | issues marked as escalating, a second |
 | `issues_resolved` | webhooks | issues resolved a second |
+| `uptime_failures` | webhooks | uptime monitors that found a site down, or down again, a second |
+| `uptime_recoveries` | webhooks | uptime monitors that found it up again, a second |
+| `cron_failures` | webhooks | cron monitors that missed or failed a check-in, and failed scheduled commands, a second |
 | `error_events` | webhooks | error events a second |
 | `error_events_fatal`, `_error`, `_warning`, `_info`, `_debug` | webhooks | the same, by level |
+| `error_events_unhandled` | webhooks | error events with an exception the app didn't catch, a second |
+| `upstream_failures` | webhooks | error events for calls that failed after retries, a second |
+| `upstream_attempts` | webhooks | the attempts those calls made, a second |
+| `timeouts` | webhooks | error events that say something timed out, a second |
 | `event_alerts` | webhooks | issue alerts fired a second |
 | `alerts_critical` | webhooks | metric alerts open at critical |
 | `alerts_warning` | webhooks | metric alerts open at warning |
+| `uptime_down` | polling | uptime monitors that are on and failing now |
+| `crons_failing` | polling | cron monitor environments in error now, leaving out disabled and muted ones |
 
 The webhook rates are left out of a tick while they are 0. The two alert levels are sent on every
 tick while webhooks are on.
