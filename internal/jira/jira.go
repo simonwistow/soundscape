@@ -288,3 +288,13 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// PollInterval is how often the source polls while all is well (see
+// source.Polled).
+func (s *Source) PollInterval() time.Duration { return max(s.Interval, minInterval) }
+
+// PollAge reads a tick's stale_s, the time since the last good poll.
+func (s *Source) PollAge(m map[string]float64) (time.Duration, bool) {
+	v, ok := m["stale_s"]
+	return time.Duration(v * float64(time.Second)), ok
+}

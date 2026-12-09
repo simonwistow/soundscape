@@ -96,6 +96,15 @@ name: forest-glade
 # three sample_loop beds below crossfade on them at equal power. Every
 # setting is explicit. threat and recovering are optional: under a mapping
 # that doesn't bind threat, the mood and its beds are silent.
+#
+# fresh says how much of the data is current, from 0 to 1: the mapping's
+# data_fresh, the share of its polled sources whose last good poll is
+# recent. While some data is stale the music drops to thin and the mood's
+# mood_thin rises to 1, which muffles the beds, so the music sounds
+# distant, not just quieter. With no current data the music stops and
+# only the forest floor is left: silence means "we can't see", not "all
+# is well". Each change takes fade seconds. data_fresh is optional: under
+# simulate, which never goes stale, the music plays in full.
 mood:
   threat: threat
   recovering: recovering
@@ -104,8 +113,12 @@ mood:
   hold: 60
   settle: 180
   crossfade: 8
+  fresh: data_fresh
+  thin: 0.5
+  fade: 5
 
 optional_inputs:
+  - data_fresh
   - new_issues
   - unhandled
   - fatal
@@ -618,11 +631,13 @@ sounds:
 
   # The mood's music beds: one tune at 100 bpm, in F major while calm, F
   # minor under threat, and on its dominant, C, while recovering, so calm
-  # returning resolves it. Each loop is four bars.
+  # returning resolves it. Each loop is four bars. mood_thin muffles them
+  # while some data is stale.
   - name: bed-calm
     type: continuous
     output: sample_loop
     input: mood_calm
+    muffle: mood_thin
     sample_group: samples/bed-calm
     min_value: 0
     max_value: 1
@@ -631,6 +646,7 @@ sounds:
     type: continuous
     output: sample_loop
     input: mood_threat
+    muffle: mood_thin
     sample_group: samples/bed-threat
     min_value: 0
     max_value: 1
@@ -639,6 +655,7 @@ sounds:
     type: continuous
     output: sample_loop
     input: mood_recovering
+    muffle: mood_thin
     sample_group: samples/bed-recovering
     min_value: 0
     max_value: 1

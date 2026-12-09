@@ -12,9 +12,10 @@
 //	    smoothing: 8
 //	    normalise: { min: 1, max: 5000 }
 //
-// An input can combine several metrics into one, by their max or their
-// sum, before smoothing and normalising; a metric missing from a tick
-// reads as 0.
+// An input can combine several metrics into one, by their max, their sum
+// or their mean, before smoothing and normalising. For max and sum a
+// metric missing from a tick reads as 0; mean averages only the metrics
+// the tick has, so a source that hasn't reported yet doesn't count.
 //
 //	threat:
 //	  metrics: [sentry.alerts_critical, betterstack.monitors_down]
@@ -129,11 +130,11 @@ func validateCombine(name string, in Input) []error {
 	}
 	var errs []error
 	switch in.Combine {
-	case "max", "sum":
+	case "max", "sum", "mean":
 	case "":
-		errs = append(errs, fmt.Errorf("%s: metrics need a combine: max or sum", name))
+		errs = append(errs, fmt.Errorf("%s: metrics need a combine: max, sum or mean", name))
 	default:
-		errs = append(errs, fmt.Errorf("%s: combine %q: want max or sum", name, in.Combine))
+		errs = append(errs, fmt.Errorf("%s: combine %q: want max, sum or mean", name, in.Combine))
 	}
 	seen := map[string]bool{}
 	for _, metric := range in.Metrics {
@@ -288,9 +289,23 @@ func (c *Conditioner) Apply(raw map[string]float64) map[string]float64 {
 	return out
 }
 
-// combine reads an input's metrics, a missing one as 0, and combines
-// them.
+// combine reads an input's metrics and combines them. For max and sum a
+// missing metric reads as 0; mean leaves it out, and is 0 with none.
 func combine(in Input, raw map[string]float64) float64 {
+	if in.Combine == "mean" {
+		var sum float64
+		n := 0
+		for _, metric := range in.Metrics {
+			if v, ok := raw[metric]; ok {
+				sum += v
+				n++
+			}
+		}
+		if n == 0 {
+			return 0
+		}
+		return sum / float64(n)
+	}
 	var out float64
 	for i, metric := range in.Metrics {
 		v := raw[metric]

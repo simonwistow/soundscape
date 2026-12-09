@@ -67,6 +67,9 @@ func Validate(t Theme) []error {
 		}
 
 		errs = append(errs, validateApplies(label, snd)...)
+		if snd.Muffle != "" && (snd.Type != "continuous" || snd.Output != "sample_loop") {
+			errs = append(errs, ValidationError{Sound: label, Msg: "muffle is for sample_loop sounds"})
+		}
 		switch snd.Type {
 		case "probabilistic":
 			errs = append(errs, validateProbabilistic(t.FS(), label, snd)...)
@@ -384,12 +387,12 @@ func validatePrograms(t Theme) []error {
 func validateMood(t Theme) []error {
 	var errs []error
 	for _, w := range t.Weather {
-		if slices.Contains(MoodInputs, w.Name) {
+		if slices.Contains(MoodProvides, w.Name) {
 			errs = append(errs, ValidationError{Sound: "weather " + w.Name, Msg: fmt.Sprintf(
 				"weather name %q belongs to the mood", w.Name)})
 		}
 		// Weather runs before the mood, so it would never see these.
-		if slices.Contains(MoodInputs, w.Input) {
+		if slices.Contains(MoodProvides, w.Input) {
 			errs = append(errs, ValidationError{Sound: "weather " + w.Name, Msg: fmt.Sprintf(
 				"input %q belongs to the mood; weather can only follow the mapping's inputs", w.Input)})
 		}
@@ -405,13 +408,13 @@ func validateMood(t Theme) []error {
 	isWeather := func(name string) bool {
 		return slices.ContainsFunc(t.Weather, func(w Weather) bool { return w.Name == name })
 	}
-	for _, in := range []struct{ setting, name string }{{"threat", m.Threat}, {"recovering", m.Recovering}} {
+	for _, in := range []struct{ setting, name string }{{"threat", m.Threat}, {"recovering", m.Recovering}, {"fresh", m.Fresh}} {
 		switch {
 		case in.name == "":
 			if in.setting == "threat" {
 				bad("mood has no threat input")
 			}
-		case slices.Contains(MoodInputs, in.name):
+		case slices.Contains(MoodProvides, in.name):
 			bad("%s %q is one of the mood's own inputs; a mood can only follow the mapping's inputs", in.setting, in.name)
 		case isWeather(in.name):
 			bad("%s %q is weather; a mood can only follow the mapping's inputs", in.setting, in.name)
@@ -419,6 +422,18 @@ func validateMood(t Theme) []error {
 	}
 	if m.Recovering != "" && m.Recovering == m.Threat {
 		bad("recovering must differ from threat")
+	}
+	if m.Fresh != "" && (m.Fresh == m.Threat || m.Fresh == m.Recovering) {
+		bad("fresh must differ from threat and recovering")
+	}
+	if m.Fresh == "" && (m.Thin != 0 || m.Fade != 0) {
+		bad("thin and fade are for fresh; set fresh too")
+	}
+	if m.Thin < 0 || m.Thin >= 1 {
+		bad("invalid thin %v (expected 0 or more, under 1)", m.Thin)
+	}
+	if m.Fade < 0 {
+		bad("fade can't be negative")
 	}
 	if m.Threshold <= 0 || m.Threshold > 1 {
 		bad("invalid threshold %v (expected more than 0, up to 1)", m.Threshold)

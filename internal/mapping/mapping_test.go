@@ -183,14 +183,15 @@ func TestValidateCombine(t *testing.T) {
 	}{
 		{"metric and metrics", in(Input{Metric: "x", Metrics: []string{"y"}, Combine: "max"}), "both a metric and metrics"},
 		{"metrics and query", in(Input{Metrics: []string{"y"}, Combine: "max", Query: "up"}), "both metrics and a query"},
-		{"no combine", in(Input{Metrics: []string{"x", "y"}}), "metrics need a combine: max or sum"},
-		{"unknown combine", in(Input{Metrics: []string{"x", "y"}, Combine: "avg"}), `combine "avg": want max or sum`},
+		{"no combine", in(Input{Metrics: []string{"x", "y"}}), "metrics need a combine: max, sum or mean"},
+		{"unknown combine", in(Input{Metrics: []string{"x", "y"}, Combine: "avg"}), `combine "avg": want max, sum or mean`},
 		{"combine alone", in(Input{Metric: "x", Combine: "max"}), "combine is for metrics"},
 		{"empty entry", in(Input{Metrics: []string{"x", ""}, Combine: "sum"}), "metrics has an empty entry"},
 		{"duplicate", in(Input{Metrics: []string{"x", "x"}, Combine: "sum"}), "metrics lists x twice"},
 		{"neither", in(Input{}), "input has no metric, metrics or (for prometheus) query"},
 		{"one entry", in(Input{Metrics: []string{"x"}, Combine: "max"}), ""},
 		{"sum", in(Input{Metrics: []string{"x", "y"}, Combine: "sum"}), ""},
+		{"mean", in(Input{Metrics: []string{"x", "y"}, Combine: "mean"}), ""},
 	} {
 		expect(t, tc.name, Validate(tc.m), tc.want)
 	}
@@ -212,6 +213,29 @@ func TestConditionerCombines(t *testing.T) {
 	// Combined first, then smoothed: 4 + (0-4)/10.
 	if got := c.Apply(map[string]float64{})["slow"]; got != 3.6 {
 		t.Errorf("slow = %v, want 3.6", got)
+	}
+}
+
+// combine: mean averages the metrics a tick has, leaving out any it
+// doesn't, as a source that hasn't reported yet: so it's the share of
+// the sources that have reported that are fresh.
+func TestConditionerMeans(t *testing.T) {
+	c := NewConditioner(Mapping{Inputs: map[string]Input{
+		"fresh": {Metrics: []string{"a.fresh", "b.fresh", "c.fresh", "d.fresh"}, Combine: "mean"},
+	}})
+	for _, tc := range []struct {
+		raw  map[string]float64
+		want float64
+	}{
+		{map[string]float64{"a.fresh": 1, "b.fresh": 1, "c.fresh": 1, "d.fresh": 1}, 1},
+		{map[string]float64{"a.fresh": 1, "b.fresh": 0, "c.fresh": 1, "d.fresh": 1}, 0.75},
+		{map[string]float64{"a.fresh": 1}, 1},
+		{map[string]float64{"a.fresh": 0, "b.fresh": 0}, 0},
+		{map[string]float64{}, 0},
+	} {
+		if got := c.Apply(tc.raw)["fresh"]; got != tc.want {
+			t.Errorf("fresh = %v from %v, want %v", got, tc.raw, tc.want)
+		}
 	}
 }
 

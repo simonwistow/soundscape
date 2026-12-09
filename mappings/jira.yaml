@@ -60,3 +60,10 @@ inputs:
   sla_breaches:
     metric: sla_breached
     smoothing: 1
+
+  # Whether Jira's data is current (see "When data goes quiet" in the
+  # README). The mood stops the music when it isn't. Without
+  # threat bound, this mapping has no music to stop, but a theme's own
+  # beds could still follow it.
+  data_fresh:
+    metric: fresh

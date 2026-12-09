@@ -3,6 +3,7 @@ package theme
 import (
 	"log"
 	"math"
+	"slices"
 
 	"github.com/simonwistow/soundscape/internal/metrics"
 )
@@ -24,13 +25,22 @@ import (
 //     recovering, before it turns calm: the wait before the lights turn
 //     green. recovering coming on starts it again;
 //   - crossfade is how many seconds the music takes to fade from one mood
-//     to the next.
+//     to the next;
+//   - fresh (optional) is the input that says how much of the data is
+//     current, from 0 (none) to 1 (all), such as the mean of each
+//     source's fresh metric. While it's 1 the music plays in full; below
+//     1 it drops to thin (default 0.5) and mood_thin rises to 1, for a
+//     bed's muffle; at 0 the music goes, so silence means "we can't
+//     see", not "all is well". It moves over fade seconds (default 5).
+//     Unbound, the data counts as current.
 //
 // The mood starts calm. It provides three inputs, mood_calm, mood_threat
 // and mood_recovering, for sounds such as sample_loop beds to follow.
 // Each is from 0 to 1, and their squares sum to 1, so three beds with the
-// same gain crossfade at equal power. While the threat input is missing
-// from the mapping, all three are 0, so a theme's beds are silent with a
+// same gain crossfade at equal power (scaled down together while fresh
+// says data is missing). It also provides mood_thin, for muffling the
+// beds while some data is stale. While the threat input is missing from
+// the mapping, all four are 0, so a theme's beds are silent with a
 // mapping that doesn't bind it.
 type Mood struct {
 	Threat     string  `yaml:"threat"`
@@ -40,10 +50,27 @@ type Mood struct {
 	Hold       float64 `yaml:"hold"`
 	Settle     float64 `yaml:"settle"`
 	Crossfade  float64 `yaml:"crossfade"`
+	Fresh      string  `yaml:"fresh"`
+	Thin       float64 `yaml:"thin"`
+	Fade       float64 `yaml:"fade"`
 }
 
-// MoodInputs are the inputs a mood provides, in the order of its states.
+// Defaults for a mood's thin and fade.
+const (
+	defaultThin = 0.5
+	defaultFade = 5.0
+)
+
+// MoodThin is the input a mood with fresh provides for muffling its
+// beds: 0 while all the data is current, rising to 1 while some isn't.
+const MoodThin = "mood_thin"
+
+// MoodInputs are the mood's states' inputs, in the order of its states.
 var MoodInputs = []string{"mood_calm", "mood_threat", "mood_recovering"}
+
+// MoodProvides is every input a mood provides: its states', and
+// MoodThin.
+var MoodProvides = append(slices.Clone(MoodInputs), MoodThin)
 
 const (
 	moodCalm = iota
@@ -63,6 +90,10 @@ type moodState struct {
 	// weights is how far each mood has faded in; they sum to 1.
 	weights [3]float64
 
+	// fresh is how loud the music is for how current the data is: 1,
+	// thin or 0, reached over fade seconds; thin is mood_thin.
+	fresh, thin float64
+
 	// level is how far the mood as a whole has faded in, from 0 to 1. It
 	// drops to 0 while threat is missing, and fades in again over
 	// crossfade once it's back.
@@ -70,7 +101,7 @@ type moodState struct {
 }
 
 func newMoodState() *moodState {
-	return &moodState{current: moodCalm, threatFor: -1, clearFor: -1, quietFor: -1, weights: [3]float64{1, 0, 0}, level: 1}
+	return &moodState{current: moodCalm, threatFor: -1, clearFor: -1, quietFor: -1, weights: [3]float64{1, 0, 0}, level: 1, fresh: 1}
 }
 
 // since advances a timer by dt while on, starting it from 0, and stops it
@@ -104,17 +135,19 @@ func (e *Engine) applyMood(inputs map[string]float64, dt float64) map[string]flo
 		e.mood = st
 	}
 
-	all := make(map[string]float64, len(inputs)+len(MoodInputs))
+	all := make(map[string]float64, len(inputs)+len(MoodProvides))
 	for k, v := range inputs {
 		all[k] = v
 	}
 	if _, ok := inputs[m.Threat]; !ok {
 		st.level = 0
-		for _, name := range MoodInputs {
+		for _, name := range MoodProvides {
 			all[name] = 0
 		}
 		return all
 	}
+	st.applyFresh(m, inputs, dt)
+	all[MoodThin] = st.thin
 	st.level = metrics.Clamp(st.level+dt/m.Crossfade, 0, 1)
 
 	threat := metrics.Clamp(inputs[m.Threat], 0, 1) >= m.Threshold
@@ -169,9 +202,47 @@ func (e *Engine) applyMood(inputs map[string]float64, dt float64) map[string]flo
 		st.weights[i] /= total
 		// The sample player's gain is linear, so the square root of each
 		// weight makes an equal-power crossfade.
-		all[name] = math.Sqrt(st.weights[i]) * st.level
+		all[name] = math.Sqrt(st.weights[i]) * st.level * st.fresh
 	}
 	return all
+}
+
+// applyFresh moves the music's loudness and mood_thin towards what the
+// fresh input calls for, over fade seconds.
+func (st *moodState) applyFresh(m *Mood, inputs map[string]float64, dt float64) {
+	fresh := 1.0
+	if v, ok := inputs[m.Fresh]; ok && m.Fresh != "" {
+		fresh = metrics.Clamp(v, 0, 1)
+	}
+	thin := m.Thin
+	if thin == 0 {
+		thin = defaultThin
+	}
+	fade := m.Fade
+	if fade == 0 {
+		fade = defaultFade
+	}
+	// A mean of whole sources' 0s and 1s is exact, but leave room for
+	// smoothing.
+	const near = 1e-6
+	level, muffle := 1.0, 0.0
+	switch {
+	case fresh <= near:
+		level, muffle = 0, 1
+	case fresh < 1-near:
+		level, muffle = thin, 1
+	}
+	step := dt / fade
+	st.fresh = towards(st.fresh, level, step)
+	st.thin = towards(st.thin, muffle, step)
+}
+
+// towards moves v by at most step towards target.
+func towards(v, target, step float64) float64 {
+	if v < target {
+		return math.Min(v+step, target)
+	}
+	return math.Max(v-step, target)
 }
 
 var moodNames = []string{"calm", "threat", "recovering"}

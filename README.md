@@ -207,6 +207,7 @@ for the forest's [production sounds](#production-sounds).
 | `failure_rate` | polling | the share of transactions that failed, as Sentry gives it |
 | `ingest_delay_s` | polling | how far behind Sentry says its ingestion is, in seconds |
 | `stale_s` | polling | seconds since the newest complete bucket ended; it rises when polls fail or the data stops moving |
+| `poll_age_s` | polling | seconds since the last good events poll; it says when the data has gone stale |
 | `issues_new` | webhooks | new issues a second |
 | `issues_regressed` | webhooks | resolved issues that came back, a second |
 | `issues_escalating` | webhooks | issues marked as escalating, a second |
@@ -556,8 +557,10 @@ like the example below:
     go run ./cmd/soundscape --source sentry:acme,listen=:8787 --source betterstack:listen=:8788 \
       --mappings incidents
 
-A mapping input can combine several metrics into one with `metrics:` and `combine: max` or `sum`.
-They're combined before `smoothing` and `normalise`, and a metric a tick lacks counts as 0:
+A mapping input can combine several metrics into one with `metrics:` and `combine: max`, `sum` or
+`mean`. They're combined before `smoothing` and `normalise`. For `max` and `sum` a metric a tick
+lacks counts as 0; `mean` averages only the metrics the tick has, so a source that hasn't reported
+yet doesn't count:
 
     inputs:
       trouble:
@@ -582,10 +585,48 @@ They're combined before `smoothing` and `normalise`, and a metric a tick lacks c
   hasn't ticked in time repeats its last values. A source that hasn't ticked at all yet is left
   out, so its inputs read as 0 at first.
 * When one source fails or a recording ends, the run stops.
+* A polled source's data can go stale, and every source takes `stale_after=` to say when. See
+  [When data goes quiet](#when-data-goes-quiet).
 * Several sources always play in real time, even with `--duration` and only offline outputs. To
   render them faster, record them with `--output telemetry:day.jsonl`. The recording holds the
   prefixed names, so it replays through one file source with the same mapping:
   `--source file:day.jsonl --mappings ./incidents.yaml`.
+
+### When data goes quiet
+
+A source that polls an API (Sentry, Better Stack, Jira and GitHub Actions) can stop getting
+answers: its token expires, the API is down, or the network drops. Its levels would then stay
+where they were, and the soundscape would play on as though nothing had changed. Instead, each
+such source's data counts as stale once its last good poll is more than three of its poll
+intervals ago: 90 seconds for Sentry and Better Stack at their default 30-second interval, three
+minutes for Jira. `stale_after=` on any `--source` changes that, such as
+`--source jira:acme,projects=OPS,stale_after=10m`.
+
+Only good polls keep a source fresh. Webhooks don't, because the levels a source holds (monitors
+down, incidents open, branches red) come from its polls, and those are what would be out of date.
+Webhooks still play while polls fail, but their events are dropped once the source is stale.
+
+While a source is stale:
+
+* its events stop, and its event metrics' rates read 0, so nothing it last heard plays on as
+  though it were news;
+* its levels hold their last values, rather than dropping to 0, which would sound like "all
+  clear"; the thinned music says they may be out of date;
+* the soundscape logs `freshness: NAME is stale`, and `freshness: NAME is back` when a good poll
+  comes in.
+
+Each polled source adds a `fresh` metric, 1 or 0, to its ticks. The bundled mappings bind it to
+`data_fresh`: `all.yaml` and `incidents.yaml` take the mean over their sources, the share that
+are fresh, and the single-source mappings take the source's own. The forest's mood then:
+
+* plays in full while every source is fresh;
+* drops to half and muffles its beds while some are stale;
+* stops the music while all are, leaving only the forest floor;
+* fades back in over five seconds when data returns, with no burst of events.
+
+`jira.yaml` and `github.yaml` bind no `threat`, so with either alone the forest has no music to
+stop. The simulation and recordings don't poll, so they never go stale, and the other bundled
+themes don't follow `data_fresh`.
 
 ## Themes and mappings
 
@@ -660,6 +701,21 @@ them, each with `min_value: 0`, crossfade at equal power. Inputs are clamped to 
 mapping may pass a count of open incidents with no `normalise`. Lights can follow the mood's
 inputs too.
 
+A mood can also follow how much of its data is current, so that silence never means "all is
+well" when it really means "we can't see":
+
+    mood:
+      fresh: data_fresh       # optional: how much of the data is current, from 0 to 1
+      thin: 0.5               # how loud the music is while some data is stale (default 0.5)
+      fade: 5                 # seconds each change takes (default 5)
+
+While `fresh` is 1 the music plays in full. Below 1 it drops to `thin`, and the mood's fourth
+input, `mood_thin`, rises to 1. A `sample_loop` with `muffle: mood_thin` is then low-passed, so
+the music sounds distant, as though from another room, rather than just quieter. At 0 the music
+goes. Each change takes `fade` seconds, so music coming back fades in rather than starting at
+once. A mood without `fresh`, or one whose mapping doesn't bind it, plays as before. See
+[When data goes quiet](#when-data-goes-quiet).
+
 ### Production sounds
 
 The forest also plays production signals, as you might hear a wood change around you. Each has
@@ -716,7 +772,8 @@ alone, and the rate is ignored. Without events, as under simulate, a recording o
 The forest's mood follows `threat` and `recovering`, and plays three music beds: one CC0 tune at
 100 bpm, in F major while calm, in F minor under threat, and on its dominant while recovering,
 so the return to calm resolves it. The mood waits 15 seconds before turning to threat, 60 before
-leaving it, and 180 of quiet before calm.
+leaving it, and 180 of quiet before calm. It also follows `data_fresh`: the music halves and is
+muffled while some sources are stale, and stops when all are, leaving the forest floor.
 
 `mappings/incidents.yaml` plays Sentry and Better Stack together. Where both can report one
 thing, such as an outage, it takes the larger of the two in each one-second tick. The sources
