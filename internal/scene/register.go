@@ -19,7 +19,7 @@ func init() {
 			OptionalTarget: true,
 			Options:        []string{"style", "open", "wind", "water", "birds", "weather"},
 			Help: "draws a forest in a web browser that follows the theme's inputs and shows its sounds, at " + DefaultAddr +
-				" unless HOST:PORT says; style=pixel (the default) or ink; open=false doesn't open a browser; wind, water, birds and weather each name the input that dial follows",
+				" unless HOST:PORT says; style=pixel (the default), ink or lowpoly; open=false doesn't open a browser; wind, water, birds and weather each name the input that dial follows",
 		},
 		Open:  open,
 		Check: check,

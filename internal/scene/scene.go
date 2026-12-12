@@ -1,12 +1,13 @@
-// Package scene draws the soundscape as a pixel-art forest in a web
-// browser: the trees sway with the wind, the river rises and dries up,
-// birds come and go and the weather turns, all following the theme's
-// inputs, while thunder, splashes, woodpeckers and birdsong show in the
-// picture as they sound.
+// Package scene draws the soundscape as a forest in a web browser: the
+// trees sway with the wind, the river rises and dries up, birds come and
+// go and the weather turns, all following the theme's inputs, while
+// thunder, splashes, woodpeckers and birdsong show in the picture as they
+// sound.
 //
-// It comes in two styles, each a page of its own: pixel art, and a sumi-e
-// ink-wash painting. It serves them, and a stream of Server-Sent Events to
-// whichever is open:
+// It comes in three styles, each a page of its own: pixel art, a sumi-e
+// ink-wash painting, and a flat-shaded low-poly valley drawn with WebGL2.
+// It serves them, and a stream of Server-Sent Events to whichever is
+// open:
 //
 //	event: scene
 //	data: {"t":1765550000000,"dials":{"wind":0.3,"water":0.6,"birds":0.4,"weather":0.1},"inputs":{...}}
@@ -51,9 +52,12 @@ var pixelPage []byte
 //go:embed ink.html
 var inkPage []byte
 
+//go:embed lowpoly.html
+var lowpolyPage []byte
+
 // Styles are the pages the scene can be drawn as, by name. Each is served
 // at /NAME, and the output's own style at / as well.
-var Styles = map[string][]byte{"pixel": pixelPage, "ink": inkPage}
+var Styles = map[string][]byte{"pixel": pixelPage, "ink": inkPage, "lowpoly": lowpolyPage}
 
 // DefaultStyle is the style without a style option.
 const DefaultStyle = "pixel"

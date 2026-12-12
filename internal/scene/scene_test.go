@@ -186,7 +186,11 @@ func TestStyleOption(t *testing.T) {
 	if body := get(t, o.URL()); !strings.Contains(body, "<title>Ink forest</title>") {
 		t.Error("style=ink: / isn't the ink forest")
 	}
-	if _, err := Listen("127.0.0.1:0", map[string]string{"style": "oils"}, forest); err == nil || !strings.Contains(err.Error(), "want one of ink, pixel") {
+	o = listen(t, map[string]string{"style": "lowpoly"})
+	if body := get(t, o.URL()); !strings.Contains(body, "<title>Low-poly forest</title>") {
+		t.Error("style=lowpoly: / isn't the low-poly forest")
+	}
+	if _, err := Listen("127.0.0.1:0", map[string]string{"style": "oils"}, forest); err == nil || !strings.Contains(err.Error(), "want one of ink, lowpoly, pixel") {
 		t.Errorf("style=oils: error %v", err)
 	}
 }

@@ -310,7 +310,7 @@ than once to send it to several places at once:
 | `midi-file:PATH` | writes note and cc sounds to a Standard MIDI File |
 | `osc:HOST:PORT[,prefix=/PREFIX]` | sends every event as an OSC message over UDP |
 | `telemetry:PATH[,format=jsonl\|csv]` | records the source's raw metrics, for `--source file:` to replay |
-| `scene[:HOST:PORT][,style=pixel\|ink][,open=false]` | draws a forest, in pixel art or ink wash, in a web browser that follows the theme's inputs and shows its sounds (see [Scene](#scene)) |
+| `scene[:HOST:PORT][,style=pixel\|ink\|lowpoly][,open=false]` | draws a forest, in pixel art, ink wash or low-poly 3D, in a web browser that follows the theme's inputs and shows its sounds (see [Scene](#scene)) |
 | `lights:PATH[,preview=true]` | drives coloured lights from the theme's inputs, as the lights file says (see [LIGHTS.md](LIGHTS.md)); `preview=true` shows them on the console |
 | `console` | prints every event |
 
@@ -453,10 +453,13 @@ See [LIGHTS.md](LIGHTS.md) for lights files, pulses and the drivers.
 
     go run ./cmd/soundscape --source wikipedia --output speakers --output scene
     go run ./cmd/soundscape --source wikipedia --output speakers --output scene:style=ink
+    go run ./cmd/soundscape --source wikipedia --output speakers --output scene:style=lowpoly
 
-It comes in two styles: `pixel` (the default), a 16-bit landscape, and `ink`, a sumi-e painting
+It comes in three styles: `pixel` (the default), a 16-bit landscape; `ink`, a sumi-e painting
 on rice paper with misty mountains, pines and bamboo, a vermilion sun, and the weather written in
-the corner. Every style is served at once, at `/pixel` and `/ink`; `style` picks the one at `/`.
+the corner; and `lowpoly`, a flat-shaded 3D valley drawn with WebGL2, where faceted pines lean in
+the wind, fog rolls in with the rain and the falling river bares a muddy bed and its boulders.
+Every style is served at once, at `/pixel`, `/ink` and `/lowpoly`; `style` picks the one at `/`.
 
 The trees sway with the wind, the river rises and dries to cracked mud, birds come and go and
 the weather turns from sun to overcast, rain and thunderstorm, all following the theme's inputs.
@@ -561,7 +564,7 @@ real recordings are ready:
     internal/sampler     WAV sample-player output backend
     internal/midi        MIDI output backends: live (RtMidi) and Standard MIDI File
     internal/osc         OSC output over UDP
-    internal/scene       scene output: a forest in a browser, pixel art or ink, fed by Server-Sent Events
+    internal/scene       scene output: a forest in a browser, pixel art, ink or low-poly, fed by Server-Sent Events
     internal/lights      lights output: fixtures, palettes, easing, pulses, the console driver
     internal/hue         Philips Hue: pairing, and the hue (REST) and hue-entertainment (streaming) drivers
     internal/cli         the subcommands' registry: soundscape help, validate, hue pair, ...

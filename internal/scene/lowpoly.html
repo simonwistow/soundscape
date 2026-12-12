@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Low-poly forest</title>
+<meta name="claude:search" content="A flat-shaded low-poly 3D forest valley drawn live with WebGL2, with sliders for wind, river level, bird count and weather. Faceted pines and broadleaves sway, the river rises or drains to a muddy bed and boulders, birds flock, and fog, rain and lightning roll in over jagged mountains. Like a procedural low-poly diorama or generative 3D landscape.">
+<style>
+:root{color-scheme:dark;--bg:#161b26;--panel:#1f2635;--line:#333d52;--ink:#efe7dc;--mute:#a5abba;--acc:#f2a36b}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-stream="">
+<style>
+main{max-width:1100px;margin:0 auto;padding:14px 16px 28px}
+h1{font:700 23px/1.1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:4px 0 12px;letter-spacing:.01em}
+h1 span{color:var(--acc)}
+.stage{position:relative}
+canvas{display:block;width:100%;aspect-ratio:16/9;border-radius:6px;background:#0f131b;box-shadow:0 0 0 1px #0008,0 10px 30px #0008}
+.hud{position:absolute;left:10px;top:8px;font:600 12px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000a}
+.nogl{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:var(--mute);font-size:15px}
+.nogl code{color:var(--ink)}
+.live{margin-top:10px;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.live b{color:var(--ink);font-weight:600}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e0a84a;margin-right:6px}
+.dot.on{background:#8fd6a8}
+input:disabled{opacity:.55}
+</style>
+<main>
+<h1>Low-poly <span>forest</span></h1>
+<div class="stage"><canvas id="c" width="1280" height="720"></canvas><div class="hud" id="hud"></div>
+<div class="nogl" id="nogl" hidden><p>This style needs WebGL2, which this browser can't give it.<br>Try <code>style=pixel</code> or <code>style=ink</code> instead.</p></div></div>
+<div class="live" id="live" hidden><span><span class="dot" id="dot"></span><b id="status">Connecting to soundscape…</b></span><span id="inputs"></span></div>
+
+<style>
+.panel{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 28px}
+@media(max-width:620px){.panel{grid-template-columns:minmax(0,1fr)}}
+.ctl .row{display:flex;justify-content:space-between;font-size:14px;color:var(--mute)}
+.ctl .row b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
+.wide{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-size:14px;background:#283043;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--acc);outline:none}
+.chk{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--mute);min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+</style>
+<section class="panel">
+  <label class="ctl"><div class="row">Wind <b id="wind_l"></b></div><input type="range" id="wind" min="0" max="100" value="30"></label>
+  <label class="ctl"><div class="row">River <b id="water_l"></b></div><input type="range" id="water" min="0" max="100" value="60"></label>
+  <label class="ctl"><div class="row">Birds <b id="birds_l"></b></div><input type="range" id="birds" min="0" max="100" value="40"></label>
+  <label class="ctl"><div class="row">Weather <b id="weather_l"></b></div><input type="range" id="weather" min="0" max="100" value="8"></label>
+  <label class="chk wide" id="manual_w" hidden><input type="checkbox" id="manual"> Take the controls: ignore the data and drive the scene by hand</label>
+  <label class="chk wide" id="couple_w"><input type="checkbox" id="couple" checked> Link the inputs: rain fills the river, sun dries it, storms scare off the birds</label>
+  <div class="wide" id="presets"></div>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('c');
+
+/* ---------- noise ---------- */
+function hash2(x,y){let h=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);h^=h>>>16;return (h>>>0)/4294967296;}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  const a=hash2(xi,yi),b=hash2(xi+1,yi),c=hash2(xi,yi+1),d=hash2(xi+1,yi+1);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;}
+function fbm(x,y){return (vnoise(x,y)*.5+vnoise(x*2,y*2)*.25+vnoise(x*4,y*4)*.125+vnoise(x*8,y*8)*.0625)/.9375;}
+const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+const rnd=(a,b)=>a+Math.random()*(b-a);
+/* the layout comes from a seeded generator, so it's the same valley on every load */
+function mulberry32(a){return ()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};}
+const R=mulberry32(20261212),sr=(a,b)=>a+R()*(b-a);
+
+/* ---------- palette: [clear, storm] pairs, swapped in steps ---------- */
+const PAL={
+ grass:[[104,160,72],[44,66,46]], grassL:[[146,190,92],[60,84,58]], grassD:[[70,128,60],[34,54,40]],
+ rock:[[146,138,126],[70,72,78]], mud:[[134,100,66],[68,56,46]], mudD:[[102,74,52],[50,42,36]], bankWet:[[98,84,62],[52,48,42]],
+ pineD:[[30,84,64],[16,36,34]], pineM:[[42,110,76],[24,50,44]], pineL:[[78,146,92],[34,62,52]],
+ leafD:[[66,118,52],[30,50,38]], leafM:[[100,156,64],[42,66,46]], leafL:[[160,198,88],[60,86,58]],
+ trunk:[[98,66,46],[48,38,34]], trunkL:[[132,92,62],[62,48,42]],
+ mount:[[112,124,158],[54,58,72]], mountL:[[228,226,236],[100,104,118]],
+ wDeep:[[40,104,168],[28,46,64]], wShal:[[72,150,196],[48,70,88]], wHi:[[222,242,252],[140,154,168]],
+ bird:[[36,34,44],[20,20,26]], halo:[[255,246,206],[255,246,206]],
+ fall1:[[222,148,58],[122,86,50]], fall2:[[192,100,50],[104,64,44]],
+ cloud:[[252,250,250],[96,98,110]], boulder:[[132,128,120],[66,68,72]],
+ skyTop:[[74,136,214],[26,28,36]], skyBot:[[250,204,170],[66,70,80]], fog:[[224,206,196],[72,76,86]],
+ sun:[[255,228,166],[255,228,166]], sunLight:[[255,240,214],[150,156,176]],
+ hemiSky:[[164,190,232],[92,98,116]], hemiGround:[[110,96,74],[38,38,42]],
+ rain:[[186,204,230],[150,170,200]], bolt:[[255,255,236],[255,255,236]]
+};
+/* the colours a surface can be, in the order the shader indexes them */
+const MATS=['grass','grassL','grassD','rock','mud','mudD','bankWet','pineD','pineM','pineL','leafD','leafM','leafL',
+ 'trunk','trunkL','mount','mountL','wDeep','wShal','wHi','bird','halo','fall1','fall2','cloud','boulder'];
+const M={};MATS.forEach((k,i)=>M[k]=i);
+const C={};for(const k in PAL)C[k]=new Float32Array(3);
+const PALF=new Float32Array(MATS.length*3);
+let palStep=-1;
+function buildPalette(step){
+  const t=step/6;
+  for(const k in PAL){const a=PAL[k][0],b=PAL[k][1];for(let i=0;i<3;i++)C[k][i]=(a[i]+(b[i]-a[i])*t)/255;}
+  MATS.forEach((k,i)=>PALF.set(C[k],i*3));
+}
+
+/* ---------- state ---------- */
+const target={wind:.3,water:.6,birds:.4,weather:.08};
+const cur={...target};
+const RATE={wind:1.2,water:.5,birds:2,weather:.6};
+
+/* ---------- the valley: a river winding towards you between wooded slopes ---------- */
+const rcx=z=>{const u=(12-z)/84;return -6+12*u+2.4*Math.sin(z*.16+.8);};
+const rw=z=>3.3-2*(12-z)/84;
+function heightAt(x,z){
+  const side=Math.abs(x-rcx(z)),d=side/rw(z);
+  const walls=Math.min(12,Math.pow(Math.max(0,side-4)/22,1.5)*10)*(.3+.7*smooth(6,-40,z));
+  const back=smooth(-36,-72,z)*7*fbm(x*.05+7,z*.05);
+  const rough=fbm(x*.09,z*.09+3)*2.4*smooth(1.2,6,side);
+  const bed=-1.2*(1-smooth(.5,1.25,d))*(.85+.3*vnoise(x*.6,z*.35));
+  return (walls+back+rough)*smooth(1,2.4,d)+bed;
+}
+/* the water's height: the bed's floor when dry, just under the banks when full */
+const levelAt=w=>-1.42+1.28*w;
+
+/* ---------- mesh building: every vertex is x,y,z, colour, shade, extra ---------- */
+function face(m,a,b,c,mat,shade,extra=0){m.push(a[0],a[1],a[2],mat,shade,extra,b[0],b[1],b[2],mat,shade,extra,c[0],c[1],c[2],mat,shade,extra);}
+const pickOf=(d,m,l)=>{const r=R();return r<.22?d:r>.8?l:m;};
+const ICO_V=(()=>{const p=(1+Math.sqrt(5))/2;return [[-1,p,0],[1,p,0],[-1,-p,0],[1,-p,0],[0,-1,p],[0,1,p],[0,-1,-p],[0,1,-p],[p,0,-1],[p,0,1],[-p,0,-1],[-p,0,1]].map(v=>{const l=Math.hypot(...v);return v.map(x=>x/l);});})();
+const ICO_F=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+function ico(m,cx,cy,cz,rx,ry,rz,jit,matOf,extra=0){
+  const vs=ICO_V.map(v=>{const j=1+(R()-.5)*jit;return [cx+v[0]*rx*j,cy+v[1]*ry*j,cz+v[2]*rz*j];});
+  for(const f of ICO_F)face(m,vs[f[0]],vs[f[1]],vs[f[2]],matOf(),sr(.92,1.05),extra);
+}
+const ring=(n,y,r,rot,jit=0)=>Array.from({length:n},(_,i)=>{const a=rot+i*Math.PI*2/n,rr=r*(1+(R()-.5)*jit);return [Math.cos(a)*rr,y,Math.sin(a)*rr];});
+function prism(m,y0,y1,r0,r1,n,matA,matB){
+  const a=ring(n,y0,r0,0),b=ring(n,y1,r1,0);
+  for(let i=0;i<n;i++){const j=(i+1)%n,mat=i%2?matA:matB;face(m,a[i],a[j],b[j],mat,1,-1);face(m,a[i],b[j],b[i],mat,1,-1);}
+}
+function cone(m,y0,h,r,n,rot,tier,matD,matM,matL){
+  const a=ring(n,y0,r,rot,.18),top=[0,y0+h,0],mid=[0,y0,0];
+  for(let i=0;i<n;i++){const j=(i+1)%n;face(m,a[i],a[j],top,pickOf(matD,matM,matL),sr(.92,1.06),tier);face(m,mid,a[j],a[i],matD,.8,tier);}
+}
+
+/* terrain: a jittered grid, denser near you, coloured by height and slope */
+const XN=64,ZN=48;
+const zAt=u=>12-84*(.35*u+.65*u*u),halfX=u=>20+52*u;
+const statMesh=[];
+{
+  const g=[];
+  for(let j=0;j<=ZN;j++){const u=j/ZN,dz=Math.abs(zAt(Math.min(1,u+1/ZN))-zAt(u));
+    for(let i=0;i<=XN;i++){let z=zAt(u),x=(i/XN*2-1)*halfX(u);
+      if(i>0&&i<XN&&j>0&&j<ZN){x+=sr(-.3,.3)*2*halfX(u)/XN;z+=sr(-.3,.3)*dz;}
+      g.push([x,heightAt(x,z),z]);}}
+  const at=(i,j)=>g[j*(XN+1)+i];
+  const terrainMat=(p,q,r)=>{
+    const cx=(p[0]+q[0]+r[0])/3,cy=(p[1]+q[1]+r[1])/3,cz=(p[2]+q[2]+r[2])/3,d=Math.abs(cx-rcx(cz))/rw(cz);
+    const ux=q[0]-p[0],uy=q[1]-p[1],uz=q[2]-p[2],vx=r[0]-p[0],vy=r[1]-p[1],vz=r[2]-p[2];
+    const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,up=Math.abs(ny)/Math.hypot(nx,ny,nz);
+    if(d<1.4&&cy<-.25)return cy<-1.05?M.mudD:M.mud;
+    if(d<1.3&&cy<.05)return M.bankWet;
+    if(up<.78)return M.rock;
+    const h=hash2(Math.floor(cx*3),Math.floor(cz*3));
+    if(cy>7)return h<.5?M.rock:M.grassD;
+    return h<.15?M.grassD:h>.82?M.grassL:M.grass;
+  };
+  for(let j=0;j<ZN;j++)for(let i=0;i<XN;i++){
+    const a=at(i,j),b=at(i+1,j),c=at(i,j+1),d=at(i+1,j+1);
+    if((i+j)%2){face(statMesh,a,b,d,terrainMat(a,b,d),sr(.94,1.05));face(statMesh,a,d,c,terrainMat(a,d,c),sr(.94,1.05));}
+    else{face(statMesh,a,b,c,terrainMat(a,b,c),sr(.94,1.05));face(statMesh,b,d,c,terrainMat(b,d,c),sr(.94,1.05));}
+  }
+}
+/* boulders on the river bed, showing as the water falls below them */
+for(let k=0;k<9;k++){const z=sr(-22,6),x=rcx(z)+sr(-.5,.5)*rw(z),r=sr(.3,.55);
+  ico(statMesh,x,heightAt(x,z)+r*.25,z,r,r*.75,r,.3,()=>M.boulder);}
+/* mountains: a ring of jagged peaks at the back */
+for(let k=0;k<9;k++){
+  const x=-108+k*27+sr(-8,8),z=-102-sr(0,26),H=sr(20,34),r=sr(17,27),n=6+Math.floor(R()*3),base=-3,rot=R()*6;
+  const a=ring(n,base,r,rot,.25).map(p=>[p[0]+x,p[1],p[2]+z]);
+  const my=base+H*sr(.5,.62),b=ring(n,my,r*sr(.32,.45),rot+sr(-.15,.15),.3).map(p=>[p[0]+x,p[1],p[2]+z]);
+  const top=[x+sr(-.12,.12)*r,base+H,z+sr(-.12,.12)*r];
+  for(let i=0;i<n;i++){const j=(i+1)%n;
+    face(statMesh,a[i],a[j],b[j],M.mount,sr(.9,1.06));face(statMesh,a[i],b[j],b[i],M.mount,sr(.9,1.06));
+    face(statMesh,b[i],b[j],top,H>25?M.mountL:M.mount,sr(.95,1.08));}
+}
+/* the river: a flat strip down the channel; the shader sets its height */
+const waterMesh=[];
+for(let j=0;j<ZN;j++){
+  const z0=zAt(j/ZN),z1=zAt((j+1)/ZN),C0=rcx(z0),C1=rcx(z1),W0=rw(z0)*1.35,W1=rw(z1)*1.35;
+  for(let c=0;c<6;c++){const f0=c/3-1,f1=(c+1)/3-1,mat=c===2||c===3?M.wDeep:M.wShal;
+    const p=[C0+f0*W0,0,z0],q=[C0+f1*W0,0,z0],r=[C1+f0*W1,0,z1],s=[C1+f1*W1,0,z1];
+    face(waterMesh,p,q,s,mat,sr(.95,1.04),R());face(waterMesh,p,s,r,mat,sr(.95,1.04),R());}
+}
+
+/* tree shapes, a unit high; each tree is an instance of one */
+const pineMesh=[],broadMesh=[],grassMesh=[],cloudMesh=[],sunMesh=[],birdMesh=[],partMesh=[],rainMesh=[];
+prism(pineMesh,0,.26,.055,.04,6,M.trunk,M.trunkL);
+for(let k=0;k<4;k++)cone(pineMesh,.2+k*.2,.36,.34-k*.06,6,k*.5,k,M.pineD,M.pineM,M.pineL);
+prism(broadMesh,0,.52,.07,.045,6,M.trunk,M.trunkL);
+ico(broadMesh,0,.68,0,.34,.3,.34,.25,()=>pickOf(M.leafD,M.leafM,M.leafL),-1);
+ico(broadMesh,.16,.54,.1,.22,.2,.22,.25,()=>pickOf(M.leafD,M.leafM,M.leafL),-1);
+for(const [x,z,h,l] of [[-.08,0,1,-.1],[.06,.04,.8,.12],[0,-.06,.7,.02]])
+  face(grassMesh,[x-.035,0,z],[x+.035,0,z],[x+l,h,z],h>.75?M.grass:M.grassL,1,-1);
+ico(cloudMesh,0,0,0,1,1,1,.18,()=>M.cloud);
+ico(sunMesh,0,0,0,1,1,1,0,()=>0);
+face(birdMesh,[0,0,.3],[0,0,-.25],[-1,0,-.05],0,1);face(birdMesh,[0,0,.3],[1,0,-.05],[0,0,-.25],0,1);
+face(partMesh,[0,.5,0],[-.43,-.25,0],[.43,-.25,0],0,1);
+for(const [e,s] of [[0,-1],[0,1],[1,1],[0,-1],[1,1],[1,-1]])rainMesh.push(e,s,0,0,0,0);
+
+/* trees, placed off the river by rejection sampling */
+const pines=[],broads=[],placed=[];
+const inView=(x,z,m)=>Math.abs(x)<.8*(14.5-z)+m;
+function plant(x,z,pine,s){
+  const t={x,y:heightAt(x,z)-.05,z,s,ph:x*.37+z*.21,tint:sr(.88,1.1),lean:sr(.16,.24),yaw:R()*6.28,tiers:pine?2+Math.floor(R()*3):4};
+  (pine?pines:broads).push(t);placed.push(t);
+}
+for(const [x,z,p,s] of [[-9.5,3,1,9],[-11.5,-1.5,0,5.5],[10.5,2.5,0,4.6]])plant(x,z,p,s);
+for(let tries=0;placed.length<64&&tries<8000;tries++){
+  const x=sr(-34,34),z=sr(-58,6);
+  if(Math.abs(x-rcx(z))<rw(z)*1.5+.8||!inView(x,z,2)||(z>-3&&Math.abs(x)<5))continue;
+  const pine=R()<.6,s=pine?sr(3.2,6.5):sr(2.6,4.5);
+  if(placed.some(o=>Math.hypot(o.x-x,o.z-z)<(o.s+s)*.22))continue;
+  plant(x,z,pine,s);
+}
+const tufts=[];
+for(let tries=0;tufts.length<450&&tries<8000;tries++){
+  const x=sr(-24,24),z=sr(-24,8);
+  if(Math.abs(x-rcx(z))<rw(z)*1.3+.25||!inView(x,z,1))continue;
+  tufts.push({x,y:heightAt(x,z)-.03,z,s:sr(.35,.6),ph:R()*6.28,tint:sr(.85,1.12),lean:sr(.4,.7),yaw:R()*6.28,tiers:4});
+}
+/* the woodpecker's tree: a broadleaf in the middle distance */
+const pecker=broads.reduce((b,t)=>Math.hypot(t.x+12,t.z+14)<Math.hypot(b.x+12,b.z+14)?t:b);
+function instances(list){const a=new Float32Array(list.length*9);list.forEach((t,i)=>a.set([t.x,t.y,t.z,t.s,t.ph,t.tint,t.lean,t.yaw,t.tiers],i*9));return a;}
+const pineInst=instances(pines),broadInst=instances(broads),tuftInst=instances(tufts);
+
+/* clouds: clusters of flattened puffs; the stormier it is, the more of them show */
+const CLUSTERS=[];
+for(let k=0;k<14;k++){
+  const near=k>=10,c={near,x:near?sr(-45,45):sr(-140,140),y:near?sr(13,17):sr(22,32),z:near?sr(-34,-26):sr(-60,-125),k:(k+.5)/14,span:near?48:150,puffs:[]};
+  const n=3+Math.floor(R()*3),f=near?.6:1;
+  for(let i=0;i<n;i++)c.puffs.push({dx:sr(-1,1)*9*f,dy:sr(-.4,.6)*2*f,dz:sr(-1,1)*3*f,sx:sr(6,11)*f,sy:sr(2.2,3.5)*f,sz:sr(4,7)*f});
+  CLUSTERS.push(c);
+}
+const CLOUD_MAX=CLUSTERS.reduce((n,c)=>n+c.puffs.length,0);
+
+/* rain: fixed drops the shader drops through a box in front of you */
+const RAIN_MAX=1500,rainInst=new Float32Array(RAIN_MAX*4);
+for(let i=0;i<RAIN_MAX;i++)rainInst.set([sr(-22,22),sr(-28,11),R(),sr(14,20)],i*4);
+
+/* ---------- dynamic things ---------- */
+const BIRD_MAX=48,PART_MAX=240;
+const birdInst=new Float32Array(BIRD_MAX*8),partInst=new Float32Array(PART_MAX*8),cloudInst=new Float32Array(CLOUD_MAX*8);
+const parts=Array.from({length:PART_MAX},()=>({on:false,leaf:false,x:0,y:0,z:0,vx:0,vy:0,vz:0,life:0,size:0,rot:0,vr:0,mat:0,ph:0}));
+const boltV=new Float32Array(2*24*6*3);let boltCore=0,boltAll=0;
+let birds=[],bolt=null,flash=0,t=0,nLeaves=0;
+/* lightning comes at random, until thunder starts arriving from soundscape */
+let autoBolt=true;
+let windNow=0,dark=0,cloud=0,sunAmt=1,rain=0,storm=0,level=0,fogD=0;
+
+/* camera: low, looking up the valley; a slight drift unless motion is reduced */
+const still=matchMedia('(prefers-reduced-motion: reduce)');
+const EYE=new Float32Array([0,7.2,15.5]),AT=[1.5,3.2,-30],FOV=48*Math.PI/180;
+const PM=new Float32Array(16),VM=new Float32Array(16),VP=new Float32Array(16);
+let aspect=16/9;
+function perspective(o,fy,a,n,f){const t=1/Math.tan(fy/2);o.fill(0);o[0]=t/a;o[5]=t;o[10]=(f+n)/(n-f);o[11]=-1;o[14]=2*f*n/(n-f);}
+function lookAt(o,e,cx,cy,cz){
+  let zx=e[0]-cx,zy=e[1]-cy,zz=e[2]-cz,l=Math.hypot(zx,zy,zz);zx/=l;zy/=l;zz/=l;
+  let xx=zz,xz=-zx;l=Math.hypot(xx,xz);xx/=l;xz/=l;
+  const yx=zy*xz,yy=zz*xx-zx*xz,yz=-zy*xx;
+  o[0]=xx;o[1]=yx;o[2]=zx;o[3]=0;o[4]=0;o[5]=yy;o[6]=zy;o[7]=0;o[8]=xz;o[9]=yz;o[10]=zz;o[11]=0;
+  o[12]=-(xx*e[0]+xz*e[2]);o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]);o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]);o[15]=1;
+}
+function mul(o,a,b){for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}}
+function camera(){
+  const yaw=still.matches?0:.005*Math.sin(t*.09),pitch=still.matches?0:.0035*Math.sin(t*.067+1);
+  const dx=AT[0]-EYE[0],dz=AT[2]-EYE[2],c=Math.cos(yaw),s=Math.sin(yaw);
+  perspective(PM,FOV,aspect,.3,420);
+  lookAt(VM,EYE,EYE[0]+dx*c-dz*s,AT[1]+Math.hypot(dx,dz)*Math.tan(pitch),EYE[2]+dx*s+dz*c);
+  mul(VP,PM,VM);
+}
+/* where a point lands across the picture, -1 (left) to 1 (right) */
+function screenX(x,y,z){const w=VP[3]*x+VP[7]*y+VP[11]*z+VP[15];return (VP[0]*x+VP[4]*y+VP[8]*z+VP[12])/w;}
+
+/* ---------- birds: a flock in x/z, holding to a band of sky ---------- */
+const edgeX=z=>.8*(14.5-z);
+function spawnBird(){
+  if(birds.length>=BIRD_MAX)return;
+  const left=Math.random()<.5,z=rnd(-26,-8),e=edgeX(z)+2;
+  birds.push({x:left?-e:e,y:rnd(6,10.5),z,vx:left?rnd(3,4.8):-rnd(3,4.8),vy:0,vz:rnd(-.7,.7),ph:Math.random()*6,leaving:false,exit:0,call:0});
+}
+function updateBirds(dt){
+  const want=Math.round(cur.birds*28*(1-storm*.95)*(1-rain*.35));
+  let active=0;for(const b of birds)if(!b.leaving)active++;
+  if(active<want&&Math.random()<dt*5)spawnBird();
+  if(active>want){let k=Math.floor(Math.random()*active);for(const b of birds)if(!b.leaving&&k--===0){b.leaving=true;b.exit=b.x<0?-1:1;break;}}
+  for(const b of birds){
+    let cx=0,cz=0,avx=0,avz=0,n=0,sx=0,sz=0,ax=0,az=0;
+    for(const o of birds){if(o===b)continue;const dx=o.x-b.x,dz=o.z-b.z,d2=dx*dx+dz*dz;
+      if(d2<17.6){cx+=o.x;cz+=o.z;avx+=o.vx;avz+=o.vz;n++;if(d2<.6){sx-=dx;sz-=dz;}}}
+    if(n){ax+=(cx/n-b.x)*.5+(avx/n-b.vx)*.8;az+=(cz/n-b.z)*.5+(avz/n-b.vz)*.8;}
+    ax+=sx*6+rnd(-4.3,4.3);az+=sz*6+rnd(-4.3,4.3);
+    const e=edgeX(b.z);let ay=rnd(-2,2)-b.vy*.8;
+    if(b.leaving){ax+=b.exit*15.5;ay+=2.6;}
+    else{if(b.x<-e+2.4)ax+=8.6;if(b.x>e-2.4)ax-=8.6;if(b.z<-28)az+=8.6;if(b.z>-6)az-=8.6;if(b.y<6)ay+=6;if(b.y>10.5)ay-=6;}
+    ax+=windNow*3.8;
+    b.vx+=ax*dt;b.vz+=az*dt;b.vy+=ay*dt;
+    const sp=Math.hypot(b.vx,b.vz),mx=b.leaving?8.2:5.5,mn=2.4;
+    if(sp>mx){b.vx*=mx/sp;b.vz*=mx/sp;}else if(sp<mn){b.vx*=mn/sp;b.vz*=mn/sp;}
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;b.ph+=dt*(b.leaving?16:9+Math.sin(b.ph*.13)*3);b.call=Math.max(0,b.call-dt);
+  }
+  for(let i=birds.length-1;i>=0;i--){const b=birds[i];if(b.leaving&&(Math.abs(b.x)>edgeX(b.z)+4||b.y>18)){birds[i]=birds[birds.length-1];birds.pop();}}
+}
+
+/* ---------- bits: splashes, wood chips and blown leaves ---------- */
+function freePart(){for(const p of parts)if(!p.on){p.on=true;return p;}return null;}
+function burst(x,y,z,n,mat,up,spread){
+  for(let i=0;i<n;i++){const p=freePart();if(!p)return;
+    p.leaf=false;p.x=x;p.y=y;p.z=z;p.vx=rnd(-spread,spread);p.vz=rnd(-spread,spread)*.5;p.vy=rnd(up*.5,up);
+    p.life=rnd(.5,.9);p.size=.32;p.rot=rnd(0,6);p.vr=rnd(-12,12);p.mat=mat;}
+}
+function updateParts(dt){
+  if(windNow>.5&&nLeaves<80&&Math.random()<(windNow-.45)*dt*40){
+    const T=broads[Math.floor(Math.random()*broads.length)],p=freePart();
+    if(p){nLeaves++;p.leaf=true;p.x=T.x+rnd(-.3,.3)*T.s;p.y=T.y+T.s*rnd(.45,.85);p.z=T.z+rnd(-.3,.3)*T.s;
+      p.vx=0;p.vy=0;p.vz=0;p.life=10;p.size=.22;p.rot=rnd(0,6);p.vr=rnd(4,9);p.ph=Math.random()*6;p.mat=Math.random()<.5?M.fall1:M.fall2;}
+  }
+  for(const p of parts){if(!p.on)continue;
+    if(p.leaf){p.vx+=(windNow*9.5-p.vx)*dt*2;p.ph+=dt*6;p.x+=p.vx*dt+Math.sin(p.ph)*.02;p.z+=Math.cos(p.ph*.7)*.02;p.y-=(1.3+Math.sin(p.ph*1.3)*1.5)*dt;}
+    else{p.vy-=15.5*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;}
+    p.rot+=p.vr*dt;p.life-=dt;
+    if(p.life<=0||(p.leaf&&(p.x>45||p.y<heightAt(p.x,p.z)))){p.on=false;if(p.leaf)nLeaves--;}
+  }
+}
+
+/* ---------- lightning ---------- */
+function makeBolt(sx){
+  /* it strikes the highest ground near that place across the picture, up the valley */
+  if(sx===undefined)sx=rnd(-.85,.85);
+  const z0=rnd(-48,-34),s0=screenX(0,6,z0),s1=screenX(1,6,z0),cx=(sx-s0)/(s1-s0);
+  let ex=cx,ey=-99,ez=z0;
+  for(let i=0;i<16;i++){const x=cx+rnd(-5,5),z=z0+rnd(-6,6),y=heightAt(x,z);if(y>ey){ex=x;ey=y;ez=z;}}
+  const pts=[],top=ey+30,steps=14;let x=ex+rnd(-5,5),y=top;
+  for(let i=0;i<steps;i++){pts.push([x,y,ez]);y-=(top-ey)/steps;x+=(ex-x)/(steps-i)+rnd(-1.4,1.4);}
+  pts.push([ex,ey,ez]);
+  const branch=[],s=pts[Math.floor(pts.length*rnd(.3,.6))],dir=Math.random()<.5?-1:1;let bx=s[0],by=s[1];
+  for(let i=0;i<6;i++){branch.push([bx,by,ez]);bx+=dir*rnd(.8,2.2);by-=rnd(.8,2.2);}
+  /* a narrow core, then a wider glow, each a ribbon of quads */
+  let n=0;
+  for(const w of [.22,.9]){
+    for(const line of [pts,branch])for(let i=1;i<line.length;i++){
+      const a=line[i-1],b=line[i];
+      for(const [px,py,pz] of [[a[0]-w,a[1],a[2]],[a[0]+w,a[1],a[2]],[b[0]+w,b[1],b[2]],[a[0]-w,a[1],a[2]],[b[0]+w,b[1],b[2]],[b[0]-w,b[1],b[2]]]){boltV[n++]=px;boltV[n++]=py;boltV[n++]=pz;}
+    }
+    if(w<1)boltCore=n/3;
+  }
+  boltAll=n/3;
+  return {life:.18,fresh:true};
+}
+
+/* ---------- sounds from soundscape, drawn as they play ---------- */
+const panX=pan=>Math.max(-1,Math.min(1,pan||0))*.84;
+function onSound(m){
+  const name=((m.group||'')+' '+(m.sound||'')).toLowerCase(),x=panX(m.pan),gain=m.gain??.7;
+  if(name.includes('thunder')){autoBolt=false;bolt=makeBolt(x);flash=Math.max(flash,.5+gain*.5);}
+  else if(name.includes('splash')){
+    let z=0,best=9;for(let i=0;i<8;i++){const zz=rnd(-16,7),d=Math.abs(screenX(rcx(zz),level,zz)-x);if(d<best){best=d;z=zz;}}
+    burst(rcx(z)+rnd(-.4,.4)*rw(z)*Math.max(.2,cur.water),level,z,3+Math.round(gain*5),M.wHi,5+gain*4.3,2.4);
+  }
+  else if(name.includes('woodpecker')){
+    burst(pecker.x,pecker.y+pecker.s*.3,pecker.z+.1,2+Math.round(gain*2),M.trunkL,2.4,1.7);
+  }
+  else if(/bird|starling|song|chirp/.test(name)){
+    let best=null;
+    for(const b of birds)if(!b.leaving&&(!best||Math.abs(screenX(b.x,b.y,b.z)-x)<Math.abs(screenX(best.x,best.y,best.z)-x)))best=b;
+    if(!best){spawnBird();best=birds[birds.length-1];}
+    if(best)best.call=.3;
+  }
+}
+
+/* ---------- each frame's weather ---------- */
+const SUNDIR=new Float32Array([.6,.7,.2]);{const l=Math.hypot(...SUNDIR);for(let i=0;i<3;i++)SUNDIR[i]/=l;}
+const SUN=[95,62,-230];
+const SUNCOL=new Float32Array(3),FOGC=new Float32Array(3),SUNTINT=new Float32Array(4);
+function update(dt){
+  t+=dt;
+  const w=cur.weather;
+  dark=smooth(.25,.95,w);cloud=.15+.85*smooth(.05,.55,w);sunAmt=1-smooth(.12,.42,w);
+  rain=smooth(.48,.75,w);storm=smooth(.8,.96,w);
+  windNow=Math.min(1.4,cur.wind*(.7+.6*vnoise(t*.7,11.3))+storm*.25);
+  const step=Math.round(dark*6);if(step!==palStep){palStep=step;buildPalette(step);}
+  level=levelAt(cur.water);
+  fogD=.0045+.004*cloud+.02*rain+.008*storm;
+  for(let i=0;i<3;i++){SUNCOL[i]=C.sunLight[i]*(.25+.75*sunAmt);FOGC[i]=C.skyBot[i]+(C.fog[i]-C.skyBot[i])*.55;SUNTINT[i]=C.skyBot[i]+(C.sun[i]-C.skyBot[i])*sunAmt;}
+  SUNTINT[3]=sunAmt;
+  camera();
+  for(const c of CLUSTERS){c.x+=dt*(.5+windNow*5)*(c.near?1.4:1);if(c.x>c.span)c.x-=2*c.span;}
+  updateBirds(dt);
+  updateParts(dt);
+  if(autoBolt&&storm>0&&!bolt&&Math.random()<storm*dt*.45){bolt=makeBolt();flash=1;}
+  if(bolt){bolt.life-=dt;if(bolt.life<=0){bolt=null;if(Math.random()<.35)flash=Math.max(flash,.7);}}
+  flash*=Math.exp(-dt*7);
+}
+
+/* ---------- WebGL2 ---------- */
+const HEAD='#version 300 es\nprecision highp float;\n';
+const LITV=`out vec3 vWorld;flat out float vMat;flat out float vShade;flat out float vSpark;out float vAlpha;
+uniform mat4 uVP;uniform float uT,uWind;
+layout(location=0) in vec3 aPos;layout(location=1) in float aMat;layout(location=2) in float aShade;layout(location=3) in float aX;
+layout(location=4) in vec4 iA;layout(location=5) in vec4 iB;layout(location=6) in float iC;
+#define EMIT(w,mat,shade,spark,alpha) vWorld=w;vMat=mat;vShade=shade;vSpark=spark;vAlpha=alpha;gl_Position=uVP*vec4(w,1.);
+`;
+const VS={
+/* terrain, mountains, boulders: already in place */
+stat:`void main(){EMIT(aPos,aMat,aShade,0.,1.)}`,
+/* the river: level and wobble from uniforms; rain makes some faces sparkle */
+water:`uniform float uLevelY,uLevel,uRain;
+void main(){float sp=.8+uLevel*2.6;vec3 p=aPos;
+ p.y=uLevelY+.045*sin(p.x*1.9+p.z*.8+uT*sp)+.03*sin(p.z*2.6-p.x*.7-uT*sp*1.3);
+ float ph=floor(uT*7.+aX*5.);
+ float spark=step(fract(sin(aX*913.7+ph*17.13)*43758.5),uRain*.035)*.7+.4*step(.965,fract(aX*13.1-uT*.25*sp));
+ EMIT(p,aMat,aShade,min(spark,1.),1.)}`,
+/* trees and grass: sway grows with the square of height; leaves flutter in strong wind */
+tree:`uniform float uFreq,uAmp,uSizeK;
+void main(){vec3 p=aPos;
+ if(aX>=0.){if(aX>=iC){gl_Position=vec4(2.,2.,2.,1.);vWorld=vec3(0);vMat=0.;vShade=0.;vSpark=0.;vAlpha=0.;return;}p.y=.2+(p.y-.2)*4./iC;}
+ float c=cos(iB.w),s=sin(iB.w);p=vec3(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
+ float h=clamp(p.y/1.15,0.,1.);
+ float freq=uFreq*(1.1+uWind*3.5)*mix(1.,sqrt(5./iA.w),uSizeK);
+ float sw=h*h*(uWind*iB.z+uAmp*(.02+.06*uWind)*sin(uT*freq+iB.x));
+ p.x+=sw;p.y-=.4*sw*sw;
+ if(uWind>.5&&aMat>6.5&&aMat<12.5){float f=(uWind-.5)*.06*h;p.x+=f*sin(uT*13.+iB.x*3.+aPos.y*11.);p.z+=f*cos(uT*11.+iB.x*2.+aPos.x*11.);}
+ EMIT(iA.xyz+p*iA.w,aMat,aShade*iB.y,0.,1.)}`,
+/* birds: two wings hinged at the body, flapping on their own phase */
+bird:`void main(){float a=sin(iB.x)*.8,s=abs(aPos.x);
+ vec3 q=vec3(sign(aPos.x)*s*cos(a),s*sin(a),aPos.z)*iB.z;
+ float c=cos(iA.w),n=sin(iA.w);q=vec3(q.x*c+q.z*n,q.y,-q.x*n+q.z*c);
+ EMIT(iA.xyz+q,iB.y>0.?${M.halo}.:${M.bird}.,1.,0.,1.)}`,
+/* splashes, chips and leaves: one tumbling triangle each */
+part:`void main(){vec3 p=aPos*iA.w;float a=iB.x,b=iB.x*1.3+1.;
+ p=vec3(p.x,p.y*cos(a)-p.z*sin(a),p.y*sin(a)+p.z*cos(a));p=vec3(p.x*cos(b)+p.z*sin(b),p.y,-p.x*sin(b)+p.z*cos(b));
+ EMIT(iA.xyz+p,iB.y,1.,0.,1.)}`,
+/* clouds: squashed puffs with their own opacity */
+cloud:`void main(){EMIT(iA.xyz+aPos*vec3(iA.w,iB.x,iB.y),${M.cloud}.,aShade*(1.35-.2*aPos.y),0.,iB.z)}`
+};
+/* every lit surface: flat-shaded from its face's own normal, a sun, a sky-and-ground ambient, and fog */
+const FS_LIT=`in vec3 vWorld;flat in float vMat;flat in float vShade;flat in float vSpark;in float vAlpha;
+uniform vec3 uPal[${MATS.length}];uniform vec3 uSunDir,uSunCol,uHemiSky,uHemiGround,uFogCol,uCam;uniform float uFogD,uFogK,uFlash,uAmb;
+out vec4 o;
+void main(){
+ vec3 n=normalize(cross(dFdx(vWorld),dFdy(vWorld)));if(dot(n,uCam-vWorld)<0.)n=-n;
+ vec3 base=mix(uPal[int(vMat+.5)]*vShade,uPal[${M.wHi}],vSpark);
+ vec3 c=base*(mix(uHemiGround,uHemiSky,n.y*.5+.5)*(uAmb+uFlash)+uSunCol*max(dot(n,uSunDir),0.));
+ float d=length(vWorld-uCam)*uFogD;
+ o=vec4(mix(c,uFogCol,(1.-exp(-d*d))*uFogK),vAlpha);}`;
+const SKY=[`out float vY;void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);vY=p.y*.5+.5;gl_Position=vec4(p,1.,1.);}`,
+`in float vY;uniform vec3 uTop,uBot;uniform float uFlash;out vec4 o;
+void main(){vec3 c=mix(uBot,uTop,smoothstep(.3,1.,vY));o=vec4(mix(c,vec3(.96,.94,1.),uFlash*.55),1.);}`];
+/* the sun and lightning: lit by nothing, faceted a little */
+const UNLIT=[`layout(location=0) in vec3 aPos;uniform mat4 uVP;uniform vec4 uM;out vec3 vW;void main(){vW=uM.xyz+aPos*uM.w;gl_Position=uVP*vec4(vW,1.);}`,
+`in vec3 vW;uniform vec4 uCol;out vec4 o;void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));o=vec4(uCol.rgb*(.9+.1*abs(n.z)),uCol.a);}`];
+/* rain: thin quads a fixed width on screen, falling and slanting with the wind */
+const RAIN=[`layout(location=0) in vec3 aPos;layout(location=4) in vec4 iA;uniform mat4 uVP;uniform float uT,uSlant,uW;uniform vec2 uRes;
+void main(){float f=mod(uT*iA.w+iA.z*16.,16.);vec3 p=vec3(iA.x+uSlant*f,14.-f,iA.y);p.x=mod(p.x+22.,44.)-22.;
+ vec4 a=uVP*vec4(p,1.),b=uVP*vec4(p-normalize(vec3(uSlant,-1.,0.))*.7,1.);
+ vec2 d=(b.xy/b.w-a.xy/a.w)*uRes;float l=length(d);d=l>0.?d/l:vec2(0.,1.);
+ vec4 c=aPos.x<.5?a:b;c.xy+=vec2(-d.y,d.x)*aPos.y*uW/uRes*c.w;gl_Position=c;}`,
+`uniform vec4 uCol;out vec4 o;void main(){o=uCol;}`];
+const UNIFORMS=['uVP','uT','uWind','uLevelY','uLevel','uRain','uFreq','uAmp','uSizeK','uPal','uSunDir','uSunCol','uHemiSky','uHemiGround',
+ 'uFogCol','uCam','uFogD','uFogK','uFlash','uAmb','uTop','uBot','uM','uCol','uSlant','uW','uRes'];
+
+let gl=null,ready=false;const P={},G={};
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+function program(vs,fs){
+  const p=gl.createProgram();gl.attachShader(p,shader(gl.VERTEX_SHADER,HEAD+vs));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,HEAD+fs));gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={};for(const n of UNIFORMS)u[n]=gl.getUniformLocation(p,n);
+  return {p,u};
+}
+/* a mesh's vertices, and optionally an instance buffer laid out as [location, size, offset] */
+function vao(mesh,inst,stride,layout){
+  const v=gl.createVertexArray();gl.bindVertexArray(v);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh),gl.STATIC_DRAW);
+  for(const [l,n,o] of [[0,3,0],[1,1,3],[2,1,4],[3,1,5]]){gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,24,o*4);}
+  let buf=null;
+  if(inst){buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,inst,inst.dyn?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);
+    for(const [l,n,o] of layout){gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,stride*4,o*4);gl.vertexAttribDivisor(l,1);}}
+  gl.bindVertexArray(null);
+  return {v,buf,count:mesh.length/6,inst};
+}
+const TREE_L=[[4,4,0],[5,4,4],[6,1,8]],EIGHT_L=[[4,4,0],[5,4,4]];
+for(const a of [birdInst,partInst,cloudInst])a.dyn=true;
+function initGL(){
+  ready=false;
+  for(const k in VS)P[k]=program(LITV+VS[k],FS_LIT);
+  P.sky=program(...SKY);P.unlit=program(...UNLIT);P.rain=program(...RAIN);
+  G.stat=vao(statMesh);G.water=vao(waterMesh);
+  G.pine=vao(pineMesh,pineInst,9,TREE_L);G.broad=vao(broadMesh,broadInst,9,TREE_L);G.tuft=vao(grassMesh,tuftInst,9,TREE_L);
+  G.bird=vao(birdMesh,birdInst,8,EIGHT_L);G.part=vao(partMesh,partInst,8,EIGHT_L);G.cloud=vao(cloudMesh,cloudInst,8,EIGHT_L);
+  G.sun=vao(sunMesh);G.rain=vao(rainMesh,rainInst,4,[[4,4,0]]);
+  G.bolt=gl.createVertexArray();gl.bindVertexArray(G.bolt);G.boltBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,G.boltBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,boltV.byteLength,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,12,0);
+  G.empty=gl.createVertexArray();gl.bindVertexArray(null);
+  gl.disable(gl.CULL_FACE);
+  ready=true;
+}
+function startGL(){
+  gl=cv.getContext('webgl2',{antialias:true,alpha:false});
+  if(!gl){$('nogl').hidden=false;return;}
+  cv.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;});
+  cv.addEventListener('webglcontextrestored',()=>{try{initGL();}catch(err){console.warn('lowpoly:',err);}});
+  try{initGL();}catch(err){console.warn('lowpoly:',err);gl=null;$('nogl').hidden=false;}
+}
+new ResizeObserver(([e])=>{
+  const d=Math.min(2,devicePixelRatio||1),b=e.contentBoxSize&&e.contentBoxSize[0];
+  const w=b?b.inlineSize:e.contentRect.width,h=b?b.blockSize:e.contentRect.height;
+  if(w>0&&h>0){cv.width=Math.round(w*d);cv.height=Math.round(h*d);aspect=w/h;}
+}).observe(cv);
+
+/* ---------- render ---------- */
+function lit(k){
+  const {p,u}=P[k];gl.useProgram(p);
+  gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uT,t);gl.uniform1f(u.uWind,windNow);
+  gl.uniform3fv(u.uPal,PALF);gl.uniform3fv(u.uSunDir,SUNDIR);gl.uniform3fv(u.uSunCol,SUNCOL);
+  gl.uniform3fv(u.uHemiSky,C.hemiSky);gl.uniform3fv(u.uHemiGround,C.hemiGround);gl.uniform3fv(u.uFogCol,FOGC);
+  gl.uniform3fv(u.uCam,EYE);gl.uniform1f(u.uFogD,fogD);gl.uniform1f(u.uFogK,1);gl.uniform1f(u.uFlash,flash*.9);gl.uniform1f(u.uAmb,.55);
+  return u;
+}
+function drawMesh(g,n){gl.bindVertexArray(g.v);if(n===undefined)gl.drawArrays(gl.TRIANGLES,0,g.count);else if(n>0)gl.drawArraysInstanced(gl.TRIANGLES,0,g.count,n);}
+function upload(g,n){if(n>0){gl.bindBuffer(gl.ARRAY_BUFFER,g.buf);gl.bufferSubData(gl.ARRAY_BUFFER,0,g.inst,0,n*8);}}
+function render(dt){
+  update(dt);
+  if(!ready||gl.isContextLost())return;
+  gl.viewport(0,0,cv.width,cv.height);
+  /* sky */
+  gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
+  gl.useProgram(P.sky.p);gl.uniform3fv(P.sky.u.uTop,C.skyTop);gl.uniform3fv(P.sky.u.uBot,C.skyBot);gl.uniform1f(P.sky.u.uFlash,flash);
+  gl.bindVertexArray(G.empty);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.enable(gl.DEPTH_TEST);gl.clear(gl.DEPTH_BUFFER_BIT);
+  /* ground, mountains and river */
+  lit('stat');drawMesh(G.stat);
+  let u=lit('water');gl.uniform1f(u.uLevelY,level);gl.uniform1f(u.uLevel,cur.water);gl.uniform1f(u.uRain,rain);drawMesh(G.water);
+  /* trees, then grass, which sways faster */
+  u=lit('tree');gl.uniform1f(u.uFreq,1);gl.uniform1f(u.uAmp,1);gl.uniform1f(u.uSizeK,1);
+  drawMesh(G.pine,pines.length);drawMesh(G.broad,broads.length);
+  gl.uniform1f(u.uFreq,2.2);gl.uniform1f(u.uAmp,2.5);gl.uniform1f(u.uSizeK,0);drawMesh(G.tuft,tufts.length);
+  /* birds */
+  let n=0;
+  for(const b of birds){const o=n*8;birdInst[o]=b.x;birdInst[o+1]=b.y;birdInst[o+2]=b.z;birdInst[o+3]=Math.atan2(b.vx,b.vz);
+    birdInst[o+4]=b.ph;birdInst[o+5]=b.call;birdInst[o+6]=b.call>0?.85:.62;n++;}
+  lit('bird');upload(G.bird,n);drawMesh(G.bird,n);
+  /* splashes, chips and leaves */
+  n=0;
+  for(const p of parts){if(!p.on)continue;const o=n*8;partInst[o]=p.x;partInst[o+1]=p.y;partInst[o+2]=p.z;partInst[o+3]=p.size;partInst[o+4]=p.rot;partInst[o+5]=p.mat;n++;}
+  lit('part');upload(G.part,n);drawMesh(G.part,n);
+  /* see-through things, back to front */
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+  gl.useProgram(P.unlit.p);gl.uniformMatrix4fv(P.unlit.u.uVP,false,VP);gl.bindVertexArray(G.sun.v);
+  if(sunAmt>.01){
+    gl.uniform4f(P.unlit.u.uM,SUN[0],SUN[1],SUN[2],19);gl.uniform4f(P.unlit.u.uCol,C.halo[0],C.halo[1],C.halo[2],.22*sunAmt);gl.drawArrays(gl.TRIANGLES,0,G.sun.count);
+    gl.uniform4f(P.unlit.u.uM,SUN[0],SUN[1],SUN[2],11);gl.uniform4fv(P.unlit.u.uCol,SUNTINT);gl.drawArrays(gl.TRIANGLES,0,G.sun.count);
+  }
+  n=0;
+  for(const c of CLUSTERS){
+    const a=smooth(c.k-.12,c.k+.04,cloud)*(.6+.38*cloud);if(a<=.01)continue;
+    for(const p of c.puffs){const o=n*8;let x=c.x+p.dx;if(x>c.span)x-=2*c.span;
+      cloudInst[o]=x;cloudInst[o+1]=c.y+p.dy;cloudInst[o+2]=c.z+p.dz;cloudInst[o+3]=p.sx;cloudInst[o+4]=p.sy;cloudInst[o+5]=p.sz;cloudInst[o+6]=a;n++;}
+  }
+  u=lit('cloud');gl.uniform1f(u.uFogK,.35+.65*rain);gl.uniform1f(u.uAmb,1.05-.4*dark);upload(G.cloud,n);drawMesh(G.cloud,n);
+  /* lightning, in front of the clouds it comes from */
+  if(bolt){
+    gl.useProgram(P.unlit.p);gl.uniformMatrix4fv(P.unlit.u.uVP,false,VP);
+    gl.bindVertexArray(G.bolt);gl.bindBuffer(gl.ARRAY_BUFFER,G.boltBuf);
+    if(bolt.fresh){gl.bufferSubData(gl.ARRAY_BUFFER,0,boltV,0,boltAll*3);bolt.fresh=false;}
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.uniform4f(P.unlit.u.uM,0,0,0,1);
+    gl.uniform4f(P.unlit.u.uCol,C.bolt[0],C.bolt[1],C.bolt[2],.3);gl.drawArrays(gl.TRIANGLES,boltCore,boltAll-boltCore);
+    gl.uniform4f(P.unlit.u.uCol,C.bolt[0],C.bolt[1],C.bolt[2],1);gl.drawArrays(gl.TRIANGLES,0,boltCore);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  }
+  const drops=Math.floor((rain*.8+storm*.2)*RAIN_MAX);
+  if(drops>0){
+    const {p,u:r}=P.rain;gl.useProgram(p);gl.uniformMatrix4fv(r.uVP,false,VP);gl.uniform1f(r.uT,t);gl.uniform1f(r.uSlant,windNow*.75);
+    gl.uniform1f(r.uW,1.3*Math.min(2,devicePixelRatio||1));gl.uniform2f(r.uRes,cv.width,cv.height);gl.uniform4f(r.uCol,C.rain[0],C.rain[1],C.rain[2],.5);
+    drawMesh(G.rain,drops);
+  }
+  gl.depthMask(true);gl.disable(gl.BLEND);
+}
+
+/* ---------- UI ---------- */
+const WEATHER=[[.15,'Sunny'],[.32,'Hazy'],[.5,'Overcast'],[.66,'Light rain'],[.82,'Heavy rain'],[1.01,'Thunderstorm']];
+const WIND=[[.1,'Calm'],[.3,'Light breeze'],[.55,'Breezy'],[.8,'Windy'],[1.01,'Gale']];
+const WATER=[[.08,'Dry bed'],[.3,'Trickle'],[.6,'Flowing'],[.85,'High'],[1.01,'Bank-full']];
+const pick=(tbl,v)=>tbl.find(([lim])=>v<lim)[1];
+function labels(){
+  $('wind_l').textContent=pick(WIND,target.wind);
+  $('water_l').textContent=pick(WATER,target.water);
+  $('birds_l').textContent=Math.round(target.birds*28)+' max';
+  $('weather_l').textContent=pick(WEATHER,target.weather);
+}
+for(const k of ['wind','water','birds','weather'])$(k).addEventListener('input',e=>{target[k]=e.target.value/100;labels();});
+const PRESETS=[
+ ['Still morning',{wind:.04,water:.7,birds:.6,weather:0}],
+ ['Breezy afternoon',{wind:.55,water:.6,birds:.45,weather:.25}],
+ ['Drought',{wind:.2,water:.02,birds:.2,weather:0}],
+ ['Downpour',{wind:.5,water:.85,birds:.1,weather:.75}],
+ ['Thunderstorm',{wind:.95,water:1,birds:0,weather:1}]
+];
+$('presets').innerHTML=PRESETS.map((p,i)=>`<button data-i="${i}">${p[0]}</button>`).join('');
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=PRESETS[b.dataset.i][1];
+  if(live&&!$('manual').checked){$('manual').checked=true;controls();}
+  for(const k in v){target[k]=v[k];$(k).value=Math.round(v[k]*100);}labels();});
+
+/* ---------- live: soundscape streams its inputs and sounds here ---------- */
+/* Served by soundscape's scene output, the body's data-stream names its
+   Server-Sent Events; opened as a plain file, the page is just the sliders. */
+const STREAM=document.body.dataset.stream;
+let live=false,bound=new Set(),lastMsg=0;
+const driven=k=>live&&!$('manual').checked&&bound.has(k);
+function controls(){
+  for(const k of ['wind','water','birds','weather'])$(k).disabled=driven(k);
+  $('couple_w').hidden=live&&!$('manual').checked;
+}
+$('manual').addEventListener('change',controls);
+if(STREAM&&window.EventSource){
+  live=true;$('live').hidden=false;$('manual_w').hidden=false;$('couple').checked=false;
+  const es=new EventSource(STREAM);
+  es.addEventListener('scene',e=>{
+    let m;try{m=JSON.parse(e.data);}catch{return;}
+    lastMsg=performance.now();bound=new Set(Object.keys(m.dials||{}));
+    for(const [k,v] of Object.entries(m.dials||{}))if(k in target&&driven(k)){target[k]=Math.min(1,Math.max(0,+v||0));$(k).value=Math.round(target[k]*100);}
+    $('inputs').textContent=Object.entries(m.inputs||{}).sort().map(([k,v])=>`${k} ${(+v).toFixed(2)}`).join(' · ');
+    controls();labels();
+  });
+  es.addEventListener('sound',e=>{try{onSound(JSON.parse(e.data));}catch{}});
+}
+controls();labels();
+startGL();
+
+/* ---------- loop ---------- */
+let last=performance.now(),hudT=0,fps=60;
+function tick(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(live){
+    const ok=now-lastMsg<5000;
+    $('dot').className=ok?'dot on':'dot';
+    $('status').textContent=!ok?'Waiting for soundscape…':$('manual').checked?'Live, but you have the controls':'Live from soundscape';
+  }
+  if($('couple').checked&&!$('couple_w').hidden){
+    const w=target.weather,r=smooth(.48,.75,w),s=smooth(.8,.96,w),sun=1-smooth(.12,.42,w);
+    const nw=Math.min(1,Math.max(0,target.water+(r*.04+s*.04-sun*.015)*dt));
+    if(Math.abs(nw-target.water)>1e-6){target.water=nw;$('water').value=Math.round(nw*100);}
+  }
+  for(const k in cur)cur[k]+=(target[k]-cur[k])*(1-Math.exp(-dt*RATE[k]));
+  render(dt);
+  fps=fps*.95+(1/Math.max(dt,.001))*.05;hudT+=dt;
+  if(hudT>.5){hudT=0;$('hud').textContent=`${pick(WEATHER,cur.weather)} · ${birds.filter(b=>!b.leaving).length} birds`;labels();}
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
