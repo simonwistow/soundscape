@@ -273,6 +273,7 @@ that builds without their dependencies:
 | `nohue` | Philips Hue lights and `soundscape hue` |
 | `nomidi` | the `midi`, `midi-virtual` and `midi-file` outputs and `soundscape midi` (RtMidi, through cgo) |
 | `noosc` | the `osc` output |
+| `noscene` | the `scene` output |
 | `norecord` | the `file` output, recording WAV and MP3 |
 | `notelemetry` | the `file` source and the `telemetry` output |
 | `nofastly`, `noprometheus`, `nowikipedia` | those sources |
@@ -309,6 +310,7 @@ than once to send it to several places at once:
 | `midi-file:PATH` | writes note and cc sounds to a Standard MIDI File |
 | `osc:HOST:PORT[,prefix=/PREFIX]` | sends every event as an OSC message over UDP |
 | `telemetry:PATH[,format=jsonl\|csv]` | records the source's raw metrics, for `--source file:` to replay |
+| `scene[:HOST:PORT][,style=pixel\|ink][,open=false]` | draws a forest, in pixel art or ink wash, in a web browser that follows the theme's inputs and shows its sounds (see [Scene](#scene)) |
 | `lights:PATH[,preview=true]` | drives coloured lights from the theme's inputs, as the lights file says (see [LIGHTS.md](LIGHTS.md)); `preview=true` shows them on the console |
 | `console` | prints every event |
 
@@ -445,6 +447,40 @@ flashing with every bird:
 
 See [LIGHTS.md](LIGHTS.md) for lights files, pulses and the drivers.
 
+## Scene
+
+`--output scene` draws the soundscape as a forest in a web browser, and opens one on it:
+
+    go run ./cmd/soundscape --source wikipedia --output speakers --output scene
+    go run ./cmd/soundscape --source wikipedia --output speakers --output scene:style=ink
+
+It comes in two styles: `pixel` (the default), a 16-bit landscape, and `ink`, a sumi-e painting
+on rice paper with misty mountains, pines and bamboo, a vermilion sun, and the weather written in
+the corner. Every style is served at once, at `/pixel` and `/ink`; `style` picks the one at `/`.
+
+The trees sway with the wind, the river rises and dries to cracked mud, birds come and go and
+the weather turns from sun to overcast, rain and thunderstorm, all following the theme's inputs.
+The sounds show as they play: lightning with each thunderclap, on the side it pans to, a splash
+in the river, wood chips from a woodpecker, a bird calling. Each page also works on its own,
+opened as a file from `internal/scene`, with sliders in place of the data.
+
+The scene has four dials, each following an input. Without options they take the conventional
+ones, the first the theme and mapping have: `wind` follows `storm` (else `trouble`), `water`
+follows `flow`, `birds` follows `activity`, and `weather` follows `storm` (else `trouble`). Name
+another input to change one, e.g. `--output scene:wind=quirks`. A dial with nothing to follow is
+left to its slider on the page. "Take the controls", on the page, drives every dial by hand for a
+while; untick it to hand them back to the data.
+
+It's served at http://localhost:8642/ unless a target says otherwise: `scene:0.0.0.0:8642` lets
+other machines on the network watch, and `scene:localhost:0` picks a free port (the log says
+which). `open=false` doesn't open a browser, for a machine with no screen. Any number of pages can
+watch at once, and a page left open picks the stream up again when soundscape restarts.
+
+The page gets its updates as Server-Sent Events from `/events`: a `scene` event every tick, with
+the dials and every input, and a `sound` event for each one-shot sound, with its name, sample
+group, gain and pan. Another page could draw something else from the same stream; see
+`internal/scene`.
+
 ## More options
 
 `soundscape help` lists the commands (`validate`, `themes`, `export`, and those a part such as
@@ -525,6 +561,7 @@ real recordings are ready:
     internal/sampler     WAV sample-player output backend
     internal/midi        MIDI output backends: live (RtMidi) and Standard MIDI File
     internal/osc         OSC output over UDP
+    internal/scene       scene output: a forest in a browser, pixel art or ink, fed by Server-Sent Events
     internal/lights      lights output: fixtures, palettes, easing, pulses, the console driver
     internal/hue         Philips Hue: pairing, and the hue (REST) and hue-entertainment (streaming) drivers
     internal/cli         the subcommands' registry: soundscape help, validate, hue pair, ...

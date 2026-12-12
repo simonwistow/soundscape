@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel forest</title>
+<meta name="claude:search" content="A pixel-art forest scene drawn live on a canvas, with sliders for wind, river level, bird count and weather. Trees sway, the river rises or dries into cracked mud, birds flock or flee, and the sky moves from sunny to overcast, rain and thunderstorm. Like a procedural ambient diorama or generative 16-bit landscape.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12151c;--panel:#1b202a;--line:#2c3342;--ink:#ece8dc;--mute:#9aa1b2;--acc:#8fd6a8}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-stream="">
+<style>
+main{max-width:1100px;margin:0 auto;padding:14px 16px 28px}
+h1{font:400 22px/1.1 Silkscreen,monospace;margin:4px 0 12px;letter-spacing:.02em}
+h1 span{color:var(--acc)}
+.stage{position:relative}
+canvas{display:block;width:100%;aspect-ratio:16/9;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:6px;background:#000;box-shadow:0 0 0 2px #000,0 10px 30px #0008}
+.hud{position:absolute;left:10px;top:8px;font:400 12px Silkscreen,monospace;color:#fff;text-shadow:1px 1px 0 #000}
+.live{margin-top:10px;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.live b{color:var(--ink);font-weight:600}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e0a84a;margin-right:6px}
+.dot.on{background:var(--acc)}
+input:disabled{opacity:.55}
+</style>
+<main>
+<h1>Pixel <span>forest</span></h1>
+<div class="stage"><canvas id="c" width="256" height="144"></canvas><div class="hud" id="hud"></div></div>
+<div class="live" id="live" hidden><span><span class="dot" id="dot"></span><b id="status">Connecting to soundscape…</b></span><span id="inputs"></span></div>
+
+<style>
+.panel{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 28px}
+@media(max-width:620px){.panel{grid-template-columns:minmax(0,1fr)}}
+.ctl .row{display:flex;justify-content:space-between;font-size:14px;color:var(--mute)}
+.ctl .row b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
+.wide{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-size:14px;background:#262c39;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--acc);outline:none}
+.chk{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--mute);min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+</style>
+<section class="panel">
+  <label class="ctl"><div class="row">Wind <b id="wind_l"></b></div><input type="range" id="wind" min="0" max="100" value="30"></label>
+  <label class="ctl"><div class="row">River <b id="water_l"></b></div><input type="range" id="water" min="0" max="100" value="60"></label>
+  <label class="ctl"><div class="row">Birds <b id="birds_l"></b></div><input type="range" id="birds" min="0" max="100" value="40"></label>
+  <label class="ctl"><div class="row">Weather <b id="weather_l"></b></div><input type="range" id="weather" min="0" max="100" value="8"></label>
+  <label class="chk wide" id="manual_w" hidden><input type="checkbox" id="manual"> Take the controls: ignore the data and drive the scene by hand</label>
+  <label class="chk wide" id="couple_w"><input type="checkbox" id="couple" checked> Link the inputs: rain fills the river, sun dries it, storms scare off the birds</label>
+  <div class="wide" id="presets"></div>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const W=256,H=144,GROUND=98,HORIZON=100,SUNX=204,SUNY=26;
+const cv=$('c'),ctx=cv.getContext('2d');
+const img=ctx.createImageData(W,H),fb=new Uint32Array(img.data.buffer);
+
+/* ---------- noise ---------- */
+function hash2(x,y){let h=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);h^=h>>>16;return (h>>>0)/4294967296;}
+function hash3(x,y,z){return hash2(x+Math.imul(z|0,7919),y+Math.imul(z|0,104729));}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  const a=hash2(xi,yi),b=hash2(xi+1,yi),c=hash2(xi,yi+1),d=hash2(xi+1,yi+1);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;}
+function fbm(x,y){return (vnoise(x,y)*.5+vnoise(x*2,y*2)*.25+vnoise(x*4,y*4)*.125+vnoise(x*8,y*8)*.0625)/.9375;}
+const BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>(v+.5)/16);
+const bay=(x,y)=>BAYER[(y&3)*4+(x&3)];
+const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+/* ---------- palette: [clear, storm] pairs, swapped in steps ---------- */
+const PAL={
+ skyTop:[[58,140,222],[34,38,54]], skyBot:[[178,224,242],[76,84,98]],
+ sun:[[255,242,170],[255,242,170]], halo:[[255,250,214],[255,250,214]],
+ cloudL:[[250,250,253],[112,114,128]], cloudS:[[198,208,228],[66,68,82]],
+ mount:[[120,152,196],[60,66,82]], mountL:[[156,184,220],[72,78,94]],
+ ridge:[[70,116,124],[42,52,60]], farTree:[[40,92,80],[28,42,44]], farTreeL:[[60,120,94],[34,50,50]],
+ fog:[[170,182,196],[96,104,116]],
+ grassFar:[[118,174,88],[54,78,56]], grass:[[86,150,64],[42,68,44]], grassD:[[60,118,50],[32,52,36]], grassL:[[142,198,94],[64,90,60]],
+ pineD:[[20,66,50],[14,32,30]], pineM:[[34,98,66],[22,46,40]], pineL:[[70,144,88],[32,60,50]],
+ trunk:[[92,60,42],[46,36,32]], trunkL:[[128,88,58],[60,46,40]],
+ leafD:[[52,108,46],[28,46,34]], leafM:[[86,150,60],[40,64,44]], leafL:[[146,196,84],[58,84,56]],
+ fall1:[[214,140,52],[120,84,48]], fall2:[[186,96,46],[104,64,44]],
+ mud:[[150,116,80],[78,64,54]], mudD:[[100,74,54],[50,42,36]], bankWet:[[98,84,62],[50,46,42]], rock:[[136,136,130],[72,74,78]],
+ wDeep:[[38,92,164],[28,44,62]], wShal:[[78,150,200],[50,70,88]], wHi:[[204,236,250],[122,138,152]],
+ rain:[[176,196,224],[150,170,200]], bird:[[34,32,42],[20,20,26]], bolt:[[255,255,232],[255,255,232]]
+};
+const P={},RGB={};let skyBands=[],palStep=-1;
+const pack=c=>(255<<24)|(c[2]<<16)|(c[1]<<8)|c[0];
+const mix=(a,b,t)=>[0,1,2].map(i=>Math.round(a[i]+(b[i]-a[i])*t));
+function buildPalette(step){
+  const t=step/6;
+  for(const k in PAL){RGB[k]=mix(PAL[k][0],PAL[k][1],t);P[k]=pack(RGB[k]);}
+  skyBands=[];for(let i=0;i<=6;i++)skyBands.push(pack(mix(RGB.skyTop,RGB.skyBot,i/6)));
+}
+
+/* ---------- state ---------- */
+const target={wind:.3,water:.6,birds:.4,weather:.08};
+const cur={...target};
+const RATE={wind:1.2,water:.5,birds:2,weather:.6};
+
+/* ---------- static scene ---------- */
+const mtn=[],ridge=[];
+for(let x=0;x<W;x++){mtn[x]=Math.round(56+(1-fbm(x*.018,3.1))*34);ridge[x]=Math.round(80+(1-fbm(x*.035+40,7.7))*16);}
+const rcx=y=>{const k=y-GROUND;return 150-k*.95+9*Math.sin(k*.13);};
+const rw=y=>1.5+(y-GROUND)*.48;
+const riverD=(x,y)=>y<GROUND?9:Math.abs(x+.5-rcx(y))/rw(y);
+const farTrees=[];
+for(let x=-2;x<W+2;x+=2+Math.floor(Math.random()*3)){if(Math.abs(x-150)<5)continue;farTrees.push({x,b:GROUND+1+Math.floor(Math.random()*2),h:4+Math.floor(Math.random()*8),ph:Math.random()*6});}
+const tufts=[];
+while(tufts.length<70){const x=Math.floor(rnd(0,W)),y=Math.floor(rnd(GROUND+5,H));if(riverD(x,y)>1.45)tufts.push({x,y,ph:Math.random()*6});}
+tufts.sort((a,b)=>a.y-b.y);
+const TREES=[
+ {x:88,b:104,h:20,k:'pine'},{x:108,b:102,h:16,k:'pine'},{x:176,b:104,h:22,k:'round'},
+ {x:196,b:110,h:34,k:'pine'},{x:64,b:112,h:30,k:'round'},{x:40,b:128,h:58,k:'pine'},
+ {x:222,b:126,h:56,k:'pine'},{x:162,b:134,h:34,k:'round'},{x:246,b:142,h:78,k:'pine'},{x:12,b:146,h:86,k:'pine'}
+].map((t,i)=>({...t,phase:t.x*.37,seed:i*13.7,sway:0}));
+TREES.sort((a,b)=>a.b-b.b);
+
+/* ---------- drawing primitives ---------- */
+function px(x,y,c){if(x<0||y<0||x>=W||y>=H)return;fb[(y|0)*W+(x|0)]=c;}
+function line(x0,y0,x1,y1,c){const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(dx),Math.abs(dy))||1;for(let i=0;i<=n;i++)px(Math.round(x0+dx*i/n),Math.round(y0+dy*i/n),c);}
+
+function drawPine(T){
+  const {x,b,h,sway}=T,top=b-h,trunkH=Math.max(2,Math.round(h*.14)),canBot=b-trunkH,tw=h>50?3:h>25?2:1;
+  for(let y=canBot-2;y<=b;y++){const f=(b-y)/h,o=Math.round(sway*f*f);for(let i=0;i<tw;i++)px(x+o+i-(tw>>1),y,i===tw-1&&tw>1?P.trunkL:P.trunk);}
+  const ch=canBot-top,tiers=h>40?5:h>20?4:3;
+  for(let y=top;y<canBot;y++){
+    const rel=(y-top)/ch,lp=(rel*tiers)%1,hw=(.15+lp*.55+rel*.55)*h*.16+.5,f=(b-y)/h,cx=x+sway*f*f;
+    const x0=Math.round(cx-hw),x1=Math.round(cx+hw);
+    for(let xx=x0;xx<=x1;xx++){
+      if((xx===x0||xx===x1)&&hash2(xx*3+T.seed,y)<.35)continue;
+      const s=(xx-cx)/(hw+.01)+(bay(xx,y)-.5)*.5;
+      px(xx,y,(s<-.3||lp>.86)?P.pineD:s>.35?P.pineL:P.pineM);
+    }
+  }
+}
+function drawRound(T){
+  const {x,b,h,sway}=T,r=h*.38,cy=b-h+r,tw=h>28?3:2;
+  for(let y=Math.round(cy);y<=b;y++){const f=(b-y)/h,o=Math.round(sway*f*f);for(let i=0;i<tw;i++)px(x+o+i-(tw>>1),y,i===0?P.trunk:P.trunkL);}
+  const R=Math.ceil(r*1.2);
+  for(let dy=-R;dy<=R;dy++){
+    const y=Math.round(cy+dy),f=(b-y)/h,o=sway*f*f;
+    for(let dx=-R;dx<=R;dx++){
+      const n=vnoise(dx*.3+T.seed,dy*.3+T.seed),e=r*(.78+.4*n);
+      if(dx*dx+dy*dy>e*e)continue;
+      const s=(dx-dy)/r*.6+(n-.5)*.8+(bay(dx+x,y)-.5)*.35;
+      px(Math.round(x+dx+o),y,s>.35?P.leafL:s<-.3?P.leafD:P.leafM);
+    }
+  }
+}
+
+/* ---------- dynamic things ---------- */
+const drops=Array.from({length:520},()=>({x:rnd(-40,W+10),y:rnd(-H,H),v:rnd(150,210),l:2+Math.floor(Math.random()*3)}));
+let leaves=[],birds=[],bits=[],bolt=null,flash=0,cloudOff=0,flowOff=0,t=0,frame=0;
+/* lightning comes at random, until thunder starts arriving from soundscape */
+let autoBolt=true;
+
+function spawnBird(){
+  const left=Math.random()<.5;
+  birds.push({x:left?-4:W+4,y:rnd(12,50),vx:left?rnd(18,28):-rnd(18,28),vy:rnd(-4,4),ph:Math.random()*6,leaving:false,exit:0,call:0});
+}
+function updateBirds(dt,windNow,storm,rain){
+  const want=Math.round(cur.birds*28*(1-storm*.95)*(1-rain*.35));
+  const active=birds.filter(b=>!b.leaving);
+  if(active.length<want&&Math.random()<dt*5)spawnBird();
+  if(active.length>want){const b=active[Math.floor(Math.random()*active.length)];b.leaving=true;b.exit=b.x<W/2?-1:1;}
+  for(const b of birds){
+    let cx=0,cy=0,ax=0,ay=0,avx=0,avy=0,n=0,sx=0,sy=0;
+    for(const o of birds){if(o===b)continue;const dx=o.x-b.x,dy=o.y-b.y,d2=dx*dx+dy*dy;
+      if(d2<600){cx+=o.x;cy+=o.y;avx+=o.vx;avy+=o.vy;n++;if(d2<20){sx-=dx;sy-=dy;}}}
+    if(n){ax+=(cx/n-b.x)*.5+(avx/n-b.vx)*.8;ay+=(cy/n-b.y)*.5+(avy/n-b.vy)*.8;}
+    ax+=sx*6+rnd(-25,25);ay+=sy*6+rnd(-25,25);
+    if(b.leaving){ax+=b.exit*90;ay-=15;}
+    else{if(b.x<14)ax+=50;if(b.x>W-14)ax-=50;if(b.y<8)ay+=50;if(b.y>66)ay-=60;}
+    ax+=windNow*22;
+    b.vx+=ax*dt;b.vy+=ay*dt;
+    const sp=Math.hypot(b.vx,b.vy),mx=b.leaving?48:32,mn=14;
+    if(sp>mx){b.vx*=mx/sp;b.vy*=mx/sp;}else if(sp<mn){b.vx*=mn/sp;b.vy*=mn/sp;}
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.ph+=dt*(b.leaving?16:9+Math.sin(b.ph*.13)*3);b.call=Math.max(0,b.call-dt);
+  }
+  birds=birds.filter(b=>!(b.leaving&&(b.x<-8||b.x>W+8||b.y<-8)));
+}
+function drawBird(b){
+  const x=Math.round(b.x),y=Math.round(b.y),up=Math.sin(b.ph)>0,c=P.bird;
+  px(x,y,c);
+  if(up){px(x-1,y-1,c);px(x+1,y-1,c);px(x-2,y-2,c);px(x+2,y-2,c);}
+  else{px(x-1,y,c);px(x+1,y,c);px(x-2,y+1,c);px(x+2,y+1,c);}
+  if(b.call>0){const k=b.call>.15?4:3;px(x+1,y-k,P.halo);px(x+2,y-k-1,P.halo);}
+}
+/* ---------- sounds from soundscape, drawn as they play ---------- */
+const panX=pan=>W/2+Math.max(-1,Math.min(1,pan||0))*W*.42;
+function burst(x,y,n,c,up,spread){for(let i=0;i<n;i++)bits.push({x,y,vx:rnd(-spread,spread),vy:-rnd(up*.5,up),c,life:rnd(.5,.9)});}
+function onSound(m){
+  const name=((m.group||'')+' '+(m.sound||'')).toLowerCase(),x=panX(m.pan),gain=m.gain??.7;
+  if(name.includes('thunder')){autoBolt=false;bolt=makeBolt(x);flash=Math.max(flash,.5+gain*.5);}
+  else if(name.includes('splash')){
+    const y=Math.floor(rnd(GROUND+12,H-4)),wx=rcx(y)+rnd(-.4,.4)*rw(y)*Math.max(.2,cur.water);
+    burst(wx,y,3+Math.round(gain*5),'wHi',30+gain*25,14);
+  }
+  else if(name.includes('woodpecker')){
+    const T=TREES.find(t=>t.x===40);burst(T.x+1,T.b-T.h*.3,2+Math.round(gain*2),'trunkL',14,10);
+  }
+  else if(/bird|starling|song|chirp/.test(name)){
+    let flock=birds.filter(b=>!b.leaving);
+    if(!flock.length){spawnBird();flock=birds.slice(-1);}
+    let best=flock[0];for(const b of flock)if(Math.abs(b.x-x)<Math.abs(best.x-x))best=b;
+    best.call=.3;
+  }
+}
+function makeBolt(at){
+  const pts=[];let x=at??rnd(20,236),y=0;const end=rnd(60,92);
+  while(y<end){pts.push([x,y]);x+=rnd(-5,5);y+=rnd(3,7);}
+  pts.push([x,end]);
+  const branch=[];const s=pts[Math.floor(pts.length*rnd(.3,.6))];let bx=s[0],by=s[1];const dir=Math.random()<.5?-1:1;
+  for(let i=0;i<5;i++){branch.push([bx,by]);bx+=dir*rnd(2,6);by+=rnd(2,6);}
+  return {pts,branch,life:.18};
+}
+
+/* ---------- render ---------- */
+function render(dt){
+  t+=dt;frame++;
+  const w=cur.weather;
+  const dark=smooth(.25,.95,w),cloud=.15+.85*smooth(.05,.55,w),sunAmt=1-smooth(.12,.42,w);
+  const rain=smooth(.48,.75,w),storm=smooth(.8,.96,w);
+  const windNow=Math.min(1.4,cur.wind*(.7+.6*vnoise(t*.7,11.3))+storm*.25);
+  const step=Math.round(dark*6);if(step!==palStep){palStep=step;buildPalette(step);}
+
+  cloudOff+=dt*(2+windNow*30);
+  const level=cur.water;
+  flowOff+=dt*(4+level*14)*.6;
+
+  /* sky, sun, clouds */
+  const th=.66-cloud*.42;
+  for(let y=0;y<HORIZON;y++){
+    const tt=y/HORIZON;
+    for(let x=0;x<W;x++){
+      const bv=bay(x,y);let v=tt*6,bnd=Math.floor(v);if(v-bnd>bv)bnd++;
+      let col=skyBands[Math.min(bnd,6)];
+      if(sunAmt>0){const dx=x-SUNX,dy=y-SUNY,d2=dx*dx+dy*dy;if(d2<64&&bv<sunAmt)col=P.sun;else if(d2<150&&bv<sunAmt*.35)col=P.halo;}
+      if(y<80){
+        const n=fbm((x+cloudOff)*.025,y*.07+t*.01)-(y/80)*.2;
+        if(n>th){const below=fbm((x+cloudOff)*.025,(y+4)*.07+t*.01)-((y+4)/80)*.2;col=(below<th||n<th+.05)?P.cloudS:P.cloudL;}
+        else if(n>th-.025&&bv>.55)col=P.cloudS;
+      }
+      fb[y*W+x]=col;
+    }
+  }
+  /* lightning (behind mountains) */
+  if(autoBolt&&storm>0&&!bolt&&Math.random()<storm*dt*.45){bolt=makeBolt();flash=1;}
+  if(bolt){for(let i=1;i<bolt.pts.length;i++)line(bolt.pts[i-1][0],bolt.pts[i-1][1],bolt.pts[i][0],bolt.pts[i][1],P.bolt);
+    for(let i=1;i<bolt.branch.length;i++)line(bolt.branch[i-1][0],bolt.branch[i-1][1],bolt.branch[i][0],bolt.branch[i][1],P.bolt);
+    bolt.life-=dt;if(bolt.life<=0){bolt=null;if(Math.random()<.35)flash=Math.max(flash,.7);}}
+  flash*=Math.exp(-dt*7);
+
+  /* mountains + ridge */
+  for(let x=0;x<W;x++){
+    const slope=mtn[Math.min(W-1,x+1)]-mtn[x];
+    for(let y=mtn[x];y<HORIZON;y++)fb[y*W+x]=(slope>=0&&y-mtn[x]<4&&sunAmt>.3&&bay(x,y)<.7)?P.mountL:P.mount;
+    for(let y=ridge[x];y<HORIZON;y++)fb[y*W+x]=P.ridge;
+  }
+  /* ground */
+  for(let y=GROUND;y<H;y++)for(let x=0;x<W;x++){
+    const h=hash2(x,y);fb[y*W+x]=y<GROUND+6?(h<.1?P.grass:P.grassFar):h<.09?P.grassD:h>.95?P.grassL:P.grass;
+  }
+  /* river: water where bed depth exceeds (1 - level) */
+  const wth=1.1-level*1.1;
+  for(let y=GROUND;y<H;y++){
+    const cx=rcx(y),ww=rw(y);
+    for(let x=Math.floor(cx-ww*1.3);x<=Math.ceil(cx+ww*1.3);x++){
+      if(x<0||x>=W)continue;
+      const d=Math.abs(x+.5-cx)/ww;if(d>1.28)continue;
+      let col;
+      if(d>1){if((d-1)/.28<bay(x,y))col=level>.9?P.bankWet:P.mud;else continue;}
+      else{
+        const depth=1-d*d+(vnoise(x*.3,y*.5)-.5)*.15;
+        const rock=hash2(x>>1,y>>1)>.94;
+        if(depth>wth){
+          const dd=depth-wth;
+          col=dd<.12?P.wShal:P.wDeep;
+          if(rock&&dd<.07)col=P.rock;
+          else if(vnoise(x*.12+y*.02,y*.6-flowOff)>.8)col=P.wHi;
+          else if(hash3(x,y,frame)<rain*.02)col=P.wHi;
+        }else{
+          const dry=wth-depth;
+          col=dry<.06?P.bankWet:P.mud;
+          if(dry>.1&&Math.abs(vnoise(x*.22,y*.45)-.5)<.035)col=P.mudD;
+          if(rock)col=P.rock;
+        }
+      }
+      fb[y*W+x]=col;
+    }
+  }
+  /* far tree line */
+  for(const f of farTrees){
+    const o=windNow*1.6+.4*Math.sin(t*2+f.ph);
+    for(let y=f.b-f.h;y<=f.b;y++){const rel=(y-(f.b-f.h))/f.h,hw=rel*f.h*.28,cx=f.x+o*(1-rel);
+      for(let xx=Math.round(cx-hw);xx<=Math.round(cx+hw);xx++)px(xx,y,xx>cx+hw*.3&&sunAmt>.3?P.farTreeL:P.farTree);}
+  }
+  /* rain haze */
+  if(rain>0)for(let y=50;y<GROUND+10;y++){const a=rain*.55*(1-Math.abs(y-86)/36);if(a<=0)continue;for(let x=0;x<W;x++)if(bay(x,y)<a)fb[y*W+x]=P.fog;}
+  /* grass tufts */
+  for(const g of tufts){
+    const off=windNow*2.4+.35*Math.sin(t*3+g.ph)+windNow*.8*Math.sin(t*8+g.ph);
+    px(g.x,g.y-1,P.grassD);px(Math.round(g.x+off*.5),g.y-2,P.grassD);px(Math.round(g.x+off),g.y-3,P.grassL);
+    px(g.x+1,g.y-1,P.grassD);px(Math.round(g.x+1+off*.6),g.y-2,P.grassL);
+  }
+  /* birds behind the foreground trees */
+  updateBirds(dt,windNow,storm,rain);
+  for(const b of birds)drawBird(b);
+  /* trees */
+  for(const T of TREES){
+    const fq=(1.1+windNow*3.5)*Math.sqrt(40/T.h);
+    T.sway=windNow*T.h*.07+(.015+windNow*.05)*T.h*Math.sin(t*fq+T.phase)+windNow*windNow*T.h*.02*Math.sin(t*9+T.phase*2);
+    T.k==='pine'?drawPine(T):drawRound(T);
+  }
+  /* blown leaves */
+  if(windNow>.45&&leaves.length<80&&Math.random()<(windNow-.45)*dt*40){
+    const T=TREES[Math.floor(Math.random()*TREES.length)];
+    leaves.push({x:T.x+rnd(-T.h*.2,T.h*.2),y:T.b-T.h*rnd(.4,.9),vx:0,ph:Math.random()*6,c:Math.random()<.5});
+  }
+  for(const l of leaves){l.vx+=(windNow*55-l.vx)*dt*2;l.x+=l.vx*dt+Math.sin(l.ph)*.3;l.y+=(8+Math.sin(l.ph*1.3)*10)*dt;l.ph+=dt*6;px(Math.round(l.x),Math.round(l.y),l.c?P.fall1:P.fall2);}
+  leaves=leaves.filter(l=>l.x<W+4&&l.y<H+2);
+  /* splashes and wood chips */
+  for(const p of bits){p.vy+=90*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;px(Math.round(p.x),Math.round(p.y),P[p.c]);}
+  bits=bits.filter(p=>p.life>0);
+  /* rain */
+  const nDrops=Math.floor((rain*.75+storm*.25)*drops.length),slant=windNow*.75;
+  for(let i=0;i<nDrops;i++){
+    const d=drops[i];d.y+=d.v*dt;d.x+=slant*d.v*dt;
+    if(d.y>H){d.y=rnd(-12,0);d.x=rnd(-60,W+6);}
+    for(let k=0;k<d.l;k++)px(Math.round(d.x-slant*k),Math.round(d.y-k),P.rain);
+  }
+  /* lightning flash */
+  if(flash>.02){const f=flash*.55;for(let i=0;i<fb.length;i++){const v=fb[i],r=v&255,g=(v>>8)&255,b=(v>>16)&255;
+    fb[i]=(255<<24)|((b+(255-b)*f)<<16)|((g+(230-g)*f)<<8)|(r+(225-r)*f);}}
+  ctx.putImageData(img,0,0);
+}
+
+/* ---------- UI ---------- */
+const WEATHER=[[.15,'Sunny'],[.32,'Hazy'],[.5,'Overcast'],[.66,'Light rain'],[.82,'Heavy rain'],[1.01,'Thunderstorm']];
+const WIND=[[.1,'Calm'],[.3,'Light breeze'],[.55,'Breezy'],[.8,'Windy'],[1.01,'Gale']];
+const WATER=[[.08,'Dry bed'],[.3,'Trickle'],[.6,'Flowing'],[.85,'High'],[1.01,'Bank-full']];
+const pick=(tbl,v)=>tbl.find(([lim])=>v<lim)[1];
+function labels(){
+  $('wind_l').textContent=pick(WIND,target.wind);
+  $('water_l').textContent=pick(WATER,target.water);
+  $('birds_l').textContent=Math.round(target.birds*28)+' max';
+  $('weather_l').textContent=pick(WEATHER,target.weather);
+}
+for(const k of ['wind','water','birds','weather'])$(k).addEventListener('input',e=>{target[k]=e.target.value/100;labels();});
+const PRESETS=[
+ ['Still morning',{wind:.04,water:.7,birds:.6,weather:0}],
+ ['Breezy afternoon',{wind:.55,water:.6,birds:.45,weather:.25}],
+ ['Drought',{wind:.2,water:.02,birds:.2,weather:0}],
+ ['Downpour',{wind:.5,water:.85,birds:.1,weather:.75}],
+ ['Thunderstorm',{wind:.95,water:1,birds:0,weather:1}]
+];
+$('presets').innerHTML=PRESETS.map((p,i)=>`<button data-i="${i}">${p[0]}</button>`).join('');
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=PRESETS[b.dataset.i][1];
+  if(live&&!$('manual').checked){$('manual').checked=true;controls();}
+  for(const k in v){target[k]=v[k];$(k).value=Math.round(v[k]*100);}labels();});
+
+/* ---------- live: soundscape streams its inputs and sounds here ---------- */
+/* Served by soundscape's scene output, the body's data-stream names its
+   Server-Sent Events; opened as a plain file, the page is just the sliders. */
+const STREAM=document.body.dataset.stream;
+let live=false,bound=new Set(),lastMsg=0;
+const driven=k=>live&&!$('manual').checked&&bound.has(k);
+function controls(){
+  for(const k of ['wind','water','birds','weather'])$(k).disabled=driven(k);
+  $('couple_w').hidden=live&&!$('manual').checked;
+}
+$('manual').addEventListener('change',controls);
+if(STREAM&&window.EventSource){
+  live=true;$('live').hidden=false;$('manual_w').hidden=false;$('couple').checked=false;
+  const es=new EventSource(STREAM);
+  es.addEventListener('scene',e=>{
+    let m;try{m=JSON.parse(e.data);}catch{return;}
+    lastMsg=performance.now();bound=new Set(Object.keys(m.dials||{}));
+    for(const [k,v] of Object.entries(m.dials||{}))if(k in target&&driven(k)){target[k]=Math.min(1,Math.max(0,+v||0));$(k).value=Math.round(target[k]*100);}
+    $('inputs').textContent=Object.entries(m.inputs||{}).sort().map(([k,v])=>`${k} ${(+v).toFixed(2)}`).join(' · ');
+    controls();labels();
+  });
+  es.addEventListener('sound',e=>{try{onSound(JSON.parse(e.data));}catch{}});
+}
+controls();labels();
+
+/* ---------- loop ---------- */
+let last=performance.now(),hudT=0,fps=60;
+function tick(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(live){
+    const ok=now-lastMsg<5000;
+    $('dot').className=ok?'dot on':'dot';
+    $('status').textContent=!ok?'Waiting for soundscape…':$('manual').checked?'Live, but you have the controls':'Live from soundscape';
+  }
+  if($('couple').checked&&!$('couple_w').hidden){
+    const w=target.weather,r=smooth(.48,.75,w),s=smooth(.8,.96,w),sun=1-smooth(.12,.42,w);
+    const nw=Math.min(1,Math.max(0,target.water+(r*.04+s*.04-sun*.015)*dt));
+    if(Math.abs(nw-target.water)>1e-6){target.water=nw;$('water').value=Math.round(nw*100);}
+  }
+  for(const k in cur)cur[k]+=(target[k]-cur[k])*(1-Math.exp(-dt*RATE[k]));
+  render(dt);
+  fps=fps*.95+(1/Math.max(dt,.001))*.05;hudT+=dt;
+  if(hudT>.5){hudT=0;$('hud').textContent=`${pick(WEATHER,cur.weather)} · ${birds.filter(b=>!b.leaving).length} birds`;labels();}
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

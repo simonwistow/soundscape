@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ink forest</title>
+<meta name="claude:search" content="A sumi-e ink-wash forest drawn live on a canvas, with sliders for wind, river level, birds and weather. Pines and bamboo sway, the river swells or dries to stones and cracks, brush-stroke birds flock, and mist, rain and lightning wash over the mountains on rice paper. Like a living Japanese ink painting or shan shui landscape.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&family=Shippori+Mincho:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9e2d0;--panel:#f3eee2;--line:#cfc5ad;--ink:#1d1b1f;--mute:#6b6458;--acc:#b8362a}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Shippori Mincho",serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-stream="">
+<style>
+main{max-width:1100px;margin:0 auto;padding:14px 16px 28px}
+h1{font:400 30px/1.1 "Yuji Syuku",serif;margin:4px 0 12px}
+h1 span{color:var(--acc)}
+canvas{display:block;width:100%;aspect-ratio:16/9;border-radius:4px;background:#eee7d6;box-shadow:0 1px 0 #fff8,0 12px 30px #5a46281f}
+.live{margin-top:10px;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.live b{color:var(--ink);font-weight:600}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c9a24a;margin-right:6px}
+.dot.on{background:var(--acc)}
+</style>
+<main>
+<h1>Ink <span>forest</span></h1>
+<canvas id="c" width="1280" height="720"></canvas>
+<div class="live" id="live" hidden><span><span class="dot" id="dot"></span><b id="status">Connecting to soundscape…</b></span><span id="inputs"></span></div>
+
+<style>
+.panel{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 28px}
+@media(max-width:620px){.panel{grid-template-columns:minmax(0,1fr)}}
+.ctl .row{display:flex;justify-content:space-between;font-size:15px;color:var(--mute)}
+.ctl .row b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
+input:disabled{opacity:.5}
+.wide{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-size:15px;background:#fbf8f1;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--acc);outline:none}
+.chk{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--mute);min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+</style>
+<section class="panel">
+  <label class="ctl"><div class="row">Wind <b id="wind_l"></b></div><input type="range" id="wind" min="0" max="100" value="30"></label>
+  <label class="ctl"><div class="row">River <b id="water_l"></b></div><input type="range" id="water" min="0" max="100" value="60"></label>
+  <label class="ctl"><div class="row">Birds <b id="birds_l"></b></div><input type="range" id="birds" min="0" max="100" value="45"></label>
+  <label class="ctl"><div class="row">Weather <b id="weather_l"></b></div><input type="range" id="weather" min="0" max="100" value="8"></label>
+  <label class="chk wide" id="manual_w" hidden><input type="checkbox" id="manual"> Take the controls: ignore the data and paint the scene by hand</label>
+  <label class="chk wide" id="couple_w"><input type="checkbox" id="couple" checked> Link the inputs: rain fills the river, sun dries it, storms scare off the birds</label>
+  <div class="wide" id="presets"></div>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const W=1280,H=720,HZ=430;
+const cv=$('c'),ctx=cv.getContext('2d');
+const INK=a=>`rgba(24,22,28,${a})`;
+const PAPER='#eee7d6',PAPER_RGB='238,231,214';
+
+/* ---------- noise and randomness ---------- */
+function hash2(x,y){let h=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);h^=h>>>16;return (h>>>0)/4294967296;}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  const a=hash2(xi,yi),b=hash2(xi+1,yi),c=hash2(xi,yi+1),d=hash2(xi+1,yi+1);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;}
+function fbm(x,y){return (vnoise(x,y)*.5+vnoise(x*2,y*2)*.25+vnoise(x*4,y*4)*.125+vnoise(x*8,y*8)*.0625)/.9375;}
+let seed=20261212;
+function srand(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;}
+const srnd=(a,b)=>a+srand()*(b-a);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+const off=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
+
+/* ---------- brush helpers ---------- */
+function taper(g,x0,y0,x1,y1,w0,w1,a){
+  const dx=x1-x0,dy=y1-y0,l=Math.hypot(dx,dy)||1,px=-dy/l,py=dx/l;
+  g.fillStyle=INK(a);g.beginPath();
+  g.moveTo(x0+px*w0/2,y0+py*w0/2);g.lineTo(x1+px*w1/2,y1+py*w1/2);g.lineTo(x1-px*w1/2,y1-py*w1/2);g.lineTo(x0-px*w0/2,y0-py*w0/2);g.closePath();g.fill();
+  g.beginPath();g.arc(x1,y1,w1/2,0,Math.PI*2);g.fill();
+}
+function limb(g,pts,ws,a){
+  const L=[],R=[];
+  for(let i=0;i<pts.length;i++){
+    const o=pts[Math.max(i-1,0)],q=pts[Math.min(i+1,pts.length-1)],dx=q[0]-o[0],dy=q[1]-o[1],l=Math.hypot(dx,dy)||1,px=-dy/l,py=dx/l,p=pts[i];
+    L.push([p[0]+px*ws[i]/2,p[1]+py*ws[i]/2]);R.push([p[0]-px*ws[i]/2,p[1]-py*ws[i]/2]);
+  }
+  g.fillStyle=INK(a);g.beginPath();g.moveTo(L[0][0],L[0][1]);
+  for(let i=1;i<L.length;i++)g.lineTo(L[i][0],L[i][1]);
+  for(let i=R.length-1;i>=0;i--)g.lineTo(R[i][0],R[i][1]);
+  g.closePath();g.fill();
+}
+function leaf(g,x,y,ang,L,w){
+  const c=Math.cos(ang),s=Math.sin(ang),px=-s,py=c,tx=x+c*L,ty=y+s*L;
+  g.beginPath();g.moveTo(x,y);
+  g.quadraticCurveTo(x+c*L*.32+px*w,y+s*L*.32+py*w,tx,ty);
+  g.quadraticCurveTo(x+c*L*.4-px*w*.55,y+s*L*.4-py*w*.55,x,y);g.fill();
+}
+
+/* ---------- paper ---------- */
+function makePaper(){
+  const c=off(W,H),g=c.getContext('2d');g.fillStyle=PAPER;g.fillRect(0,0,W,H);
+  const id=g.getImageData(0,0,W,H),d=id.data;
+  for(let i=0;i<d.length;i+=4){const n=(srand()-.5)*9;d[i]+=n;d[i+1]+=n;d[i+2]+=n;}
+  g.putImageData(id,0,0);
+  for(let i=0;i<700;i++){
+    g.strokeStyle=srand()<.55?`rgba(120,100,70,${srnd(.03,.08)})`:`rgba(255,255,248,${srnd(.1,.25)})`;
+    g.lineWidth=srnd(.4,1.2);const x=srnd(0,W),y=srnd(0,H);
+    g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+srnd(-25,25),y+srnd(-25,25),x+srnd(-50,50),y+srnd(-50,50));g.stroke();
+  }
+  const v=g.createRadialGradient(W/2,H*.45,H*.3,W/2,H/2,H*1.05);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(110,80,40,.2)');
+  g.fillStyle=v;g.fillRect(0,0,W,H);return c;
+}
+
+/* ---------- mountains: ink wash fading into mist ---------- */
+function ridge(sd,base,amp,peaks){
+  const pk=[];for(let i=0;i<peaks;i++)pk.push([srnd(60,W-60),srnd(.55,1)*amp,srnd(50,140)]);
+  return x=>{let y=base-fbm(x*.004,sd)*amp*.45;for(const [px,ph,pw] of pk){const d=(x-px)/pw;y-=ph*Math.exp(-d*d);}return y;};
+}
+function makeMountain(f,sd,alpha,blur,tex,trees){
+  const c=off(W,H),g=c.getContext('2d'),ys=[];let top=H;
+  for(let x=0;x<=W;x+=4){const y=f(x);ys.push(y);top=Math.min(top,y);}
+  const gr=g.createLinearGradient(0,top,0,HZ+30);gr.addColorStop(0,INK(alpha));gr.addColorStop(.5,INK(alpha*.5));gr.addColorStop(1,INK(0));
+  g.beginPath();g.moveTo(0,HZ+60);ys.forEach((y,i)=>g.lineTo(i*4,y));g.lineTo(W,HZ+60);g.closePath();g.fillStyle=gr;g.fill();
+  g.lineCap='round';const low=Math.max(...ys);
+  for(let i=1;i<ys.length;i++){
+    if(vnoise(i*.12,sd)>.66||Math.max(ys[i],ys[i-1])>low-10)continue;
+    g.strokeStyle=INK(Math.min(.85,alpha*1.9));g.lineWidth=.7+vnoise(i*.3,sd+5)*2.4;
+    g.beginPath();g.moveTo((i-1)*4,ys[i-1]);g.lineTo(i*4,ys[i]);g.stroke();
+  }
+  for(let i=0;i<tex;i++){
+    const x=srnd(0,W),y0=f(x),y=y0+srnd(6,Math.max(8,(HZ-y0)*.65));if(y>HZ)continue;
+    g.strokeStyle=INK(alpha*srnd(.4,1));g.lineWidth=srnd(.6,1.7);
+    g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x-3,y+6,x+srnd(-12,3),y+srnd(9,24));g.stroke();
+  }
+  if(trees)for(let x=0;x<W;x+=srnd(5,11)){
+    if(vnoise(x*.01,sd+9)<.52)continue;
+    const y=f(x)+2,h=srnd(9,18);g.strokeStyle=INK(alpha*1.6);g.lineWidth=1;
+    g.beginPath();g.moveTo(x,y);g.lineTo(x,y-h);g.stroke();
+    g.fillStyle=INK(alpha*1.3);for(let k=0;k<3;k++){g.beginPath();g.ellipse(x,y-h+k*h*.3,2.5+k*1.6,1.4,0,0,Math.PI*2);g.fill();}
+  }
+  if(!blur)return c;
+  const c2=off(W,H),g2=c2.getContext('2d');g2.filter=`blur(${blur}px)`;g2.drawImage(c,0,0);return c2;
+}
+
+/* ---------- clouds: wet washes ---------- */
+function makeCloud(){
+  const w=460,h=170,c=off(w,h),g=c.getContext('2d');g.filter='blur(7px)';
+  for(let i=0;i<80;i++){
+    const ex=srnd(-1,1),x=w/2+ex*w*.36,y=h/2+srnd(-1,1)*h*.24*Math.sqrt(1-ex*ex)+srnd(-6,6),r=srnd(18,52);
+    const gr=g.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,INK(.075));gr.addColorStop(1,INK(0));
+    g.fillStyle=gr;g.fillRect(x-r,y-r,2*r,2*r);
+  }
+  return c;
+}
+
+/* ---------- river geometry, far (s=0) to near (s=1) ---------- */
+const rY=s=>HZ+4+(H+30-HZ-4)*Math.pow(s,1.5);
+const rX=s=>660-90*s+110*s*Math.sin(s*5.2+.5);
+const rW=s=>3+230*Math.pow(s,1.5);
+
+/* ---------- trees ---------- */
+function makePad(pw,ph){
+  const n=24+Math.floor(pw/5),nd=[];
+  for(let i=0;i<n;i++){const ex=srnd(-1,1),x=ex*pw*.5,y=srnd(-1,1)*ph*.5*Math.sqrt(1-ex*ex);
+    nd.push({x,y,a:Math.atan2(y*2.2,x)+srnd(-.35,.35),l:srnd(.3,.55)*ph*1.5+4});}
+  return {w:pw,h:ph,nd};
+}
+function makePine(x,y,h,lean){
+  const n=14,trunk=[];let a=-Math.PI/2+lean;
+  for(let i=0;i<n;i++){a+=srnd(-.13,.13)-lean*.07;trunk.push({a,w:h*.052*(1-i/n*.75)});}
+  const br=[];let side=srnd(0,1)<.5?1:-1;
+  for(let i=4;i<n-1;i++){
+    if(srand()<.35)continue;side=srand()<.7?-side:side;
+    const L=h*srnd(.15,.32)*(1-(i/n)*.45);
+    br.push({i,rel:side*(Math.PI/2-srnd(.12,.55)),L,droop:side*srnd(.05,.25),ph:srnd(0,6),pad:makePad(L*.85,L*.3)});
+  }
+  br.push({i:n-1,rel:srnd(-.2,.2),L:h*.05,droop:0,ph:srnd(0,6),pad:makePad(h*.17,h*.065)});
+  return {x,y,h,n,seg:h/n,trunk,br,ph:srnd(0,6)};
+}
+function makeBamboo(x,y,h,lean){
+  const segL=srnd(56,74),n=Math.floor(h/segL),w=srnd(9,13),leaves=[];
+  for(let i=Math.floor(n*.4);i<n;i++){
+    if(srand()<.3)continue;
+    const side=srand()<.5?-1:1,cnt=3+Math.floor(srnd(0,3));
+    for(let k=0;k<cnt;k++)leaves.push({i,side,r:srnd(0,.95),L:srnd(55,98),w:srnd(7,11),ph:srnd(0,6)});
+  }
+  return {x,y,n,segL,w,lean,leaves,ph:srnd(0,6),bends:Array.from({length:n},()=>srnd(-.03,.03))};
+}
+
+/* ---------- build the static scene ---------- */
+const paper=makePaper();
+const mtFar=makeMountain(ridge(3,HZ-70,200,4),3,.15,2.5,70,false);
+const mtMid=makeMountain(ridge(7,HZ-15,120,3),7,.3,1,130,true);
+const mtNear=makeMountain(ridge(11,HZ+14,80,3),11,.4,.6,90,false);
+const cloudSprites=Array.from({length:6},makeCloud);
+const clouds=Array.from({length:16},(_,i)=>({x:srnd(-200,W),y:srnd(10,250),sp:i%6,sc:srnd(.7,1.7),d:srnd(.4,1),a:srnd(.6,1),k:i/16}));
+const stones=Array.from({length:34},()=>({s:srnd(.18,1),off:srnd(-.95,.95),r:srnd(.5,1)}));
+const cracks=Array.from({length:60},()=>({s:srnd(.2,1),off:srnd(-.9,.9),a:srnd(-.8,.8),l:srnd(.4,1)}));
+const tufts=[];
+while(tufts.length<46){
+  const s=srnd(.22,1),side=srand()<.5?-1:1,x=rX(s)+side*rW(s)*srnd(1.08,2.6),y=rY(s);
+  if(x>20&&x<W-20&&y<H-6)tufts.push({x,y,sc:.35+s,n:3+Math.floor(srnd(0,3)),ph:srnd(0,6),sp:Array.from({length:6},()=>srnd(-.5,.5))});
+}
+tufts.sort((a,b)=>a.y-b.y);
+const PINES=[makePine(930,HZ+150,230,.08),makePine(190,H+30,600,.18)];
+const BAMBOO=[makeBamboo(1090,H+10,560,.03),makeBamboo(1150,H+10,690,-.02),makeBamboo(1205,H+10,610,.05),makeBamboo(1250,H+10,520,-.04)];
+
+/* ---------- state ---------- */
+const target={wind:.3,water:.6,birds:.45,weather:.08};
+const cur={...target};
+const RATE={wind:1.2,water:.5,birds:2,weather:.6};
+let t=0,windNow=0,birds=[],bits=[],flying=[],bolt=null,flash=0,autoBolt=true;
+const drops=Array.from({length:700},()=>({x:rnd(-200,W+20),y:rnd(-H,H),l:rnd(26,52),v:rnd(620,860)}));
+const ripples=Array.from({length:90},()=>({u:Math.random(),off:rnd(-.85,.85),l:rnd(.6,1.3)}));
+
+/* ---------- birds: two brush strokes each ---------- */
+function spawnBird(){
+  const left=Math.random()<.5;
+  birds.push({x:left?-12:W+12,y:rnd(60,250),vx:left?rnd(70,110):-rnd(70,110),vy:rnd(-15,15),ph:Math.random()*6,sz:rnd(7,12),leaving:false,exit:0,call:0});
+}
+function updateBirds(dt,storm,rain){
+  const want=Math.round(cur.birds*22*(1-storm*.95)*(1-rain*.35));
+  const active=birds.filter(b=>!b.leaving);
+  if(active.length<want&&Math.random()<dt*4)spawnBird();
+  if(active.length>want){const b=active[Math.floor(Math.random()*active.length)];b.leaving=true;b.exit=b.x<W/2?-1:1;}
+  for(const b of birds){
+    let cx=0,cy=0,avx=0,avy=0,n=0,sx=0,sy=0,ax=0,ay=0;
+    for(const o of birds){if(o===b)continue;const dx=o.x-b.x,dy=o.y-b.y,d2=dx*dx+dy*dy;
+      if(d2<14000){cx+=o.x;cy+=o.y;avx+=o.vx;avy+=o.vy;n++;if(d2<500){sx-=dx;sy-=dy;}}}
+    if(n){ax+=(cx/n-b.x)*.35+(avx/n-b.vx)*.7;ay+=(cy/n-b.y)*.35+(avy/n-b.vy)*.7;}
+    ax+=sx*4+rnd(-90,90);ay+=sy*4+rnd(-90,90);
+    if(b.leaving){ax+=b.exit*320;ay-=50;}
+    else{if(b.x<60)ax+=200;if(b.x>W-60)ax-=200;if(b.y<40)ay+=200;if(b.y>290)ay-=240;}
+    ax+=windNow*90;
+    b.vx+=ax*dt;b.vy+=ay*dt;
+    const sp=Math.hypot(b.vx,b.vy),mx=b.leaving?190:130,mn=55;
+    if(sp>mx){b.vx*=mx/sp;b.vy*=mx/sp;}else if(sp<mn){b.vx*=mn/sp;b.vy*=mn/sp;}
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.ph+=dt*(b.leaving?15:8+Math.sin(b.ph*.11)*3);b.call=Math.max(0,b.call-dt);
+  }
+  birds=birds.filter(b=>!(b.leaving&&(b.x<-30||b.x>W+30||b.y<-30)));
+}
+function drawBirds(){
+  ctx.strokeStyle=INK(.85);ctx.lineCap='round';ctx.lineWidth=2.2;ctx.beginPath();
+  for(const b of birds){
+    const f=Math.sin(b.ph),s=b.sz,ty=b.y-f*s*.6,cy=b.y-s*.45+f*s*.25;
+    ctx.moveTo(b.x-s,ty+s*.15);ctx.quadraticCurveTo(b.x-s*.45,cy,b.x,b.y);
+    ctx.quadraticCurveTo(b.x+s*.45,cy,b.x+s,ty+s*.15);
+  }
+  ctx.stroke();
+  ctx.lineWidth=1.4;ctx.beginPath();
+  for(const b of birds)if(b.call>0){const k=b.call*30;ctx.moveTo(b.x+6,b.y-8-k*.2);ctx.quadraticCurveTo(b.x+12,b.y-14-k*.3,b.x+16,b.y-10-k*.2);}
+  ctx.stroke();
+}
+
+/* ---------- lightning ---------- */
+function makeBolt(at){
+  const pts=[];let x=at??rnd(120,W-120),y=0;const end=rnd(HZ-120,HZ-20);
+  while(y<end){pts.push([x,y]);x+=rnd(-26,26);y+=rnd(16,34);}pts.push([x,end]);
+  const s=pts[Math.floor(pts.length*rnd(.3,.6))],br=[[s[0],s[1]]];let bx=s[0],by=s[1];const dir=Math.random()<.5?-1:1;
+  for(let i=0;i<5;i++){bx+=dir*rnd(10,28);by+=rnd(12,26);br.push([bx,by]);}
+  return {pts,br,life:.22};
+}
+
+/* ---------- sounds from soundscape, painted as they play ---------- */
+const panX=pan=>W/2+Math.max(-1,Math.min(1,pan||0))*W*.42;
+function burst(x,y,n,up,spread,sz){for(let i=0;i<n;i++)bits.push({x,y,vx:rnd(-spread,spread),vy:-rnd(up*.5,up),life:rnd(.5,.9),sz});}
+function onSound(m){
+  const name=((m.group||'')+' '+(m.sound||'')).toLowerCase(),x=panX(m.pan),gain=m.gain??.7;
+  if(name.includes('thunder')){autoBolt=false;bolt=makeBolt(x);flash=Math.max(flash,.5+gain*.5);}
+  else if(name.includes('splash')){
+    const s=rnd(.45,.95),y=rY(s),wx=rX(s)+rnd(-.5,.5)*rW(s)*Math.max(.15,cur.water);
+    burst(wx,y,4+Math.round(gain*6),120+gain*90,55,1.4+s*2.2);
+  }
+  else if(name.includes('woodpecker')){
+    const T=PINES[1];burst(T.x+30,T.y-T.h*.38,2+Math.round(gain*3),70,50,2.2);
+  }
+  else if(/bird|starling|song|chirp/.test(name)){
+    let fl=birds.filter(b=>!b.leaving);
+    if(!fl.length){spawnBird();fl=birds.slice(-1);}
+    let best=fl[0];for(const b of fl)if(Math.abs(b.x-x)<Math.abs(best.x-x))best=b;
+    best.call=.35;
+  }
+}
+
+/* ---------- drawing the frame ---------- */
+const WEATHER=[[.15,'Sunny','晴'],[.32,'Hazy','薄曇'],[.5,'Overcast','曇'],[.66,'Light rain','小雨'],[.82,'Heavy rain','大雨'],[1.01,'Thunderstorm','雷雨']];
+const WIND=[[.1,'Calm'],[.3,'Light breeze'],[.55,'Breezy'],[.8,'Windy'],[1.01,'Gale']];
+const WATER=[[.08,'Dry bed'],[.3,'Trickle'],[.6,'Flowing'],[.85,'High'],[1.01,'Bank-full']];
+const pick=(tbl,v,i=1)=>tbl.find(r=>v<r[0])[i];
+
+function drawRiver(dt,level,rain){
+  const frac=.02+.98*level,N=50;
+  // the bed, then the water: mostly bare paper, as ink painters leave it
+  ctx.fillStyle='rgba(110,92,62,.07)';ctx.beginPath();
+  for(let i=0;i<=N;i++){const s=i/N;ctx.lineTo(rX(s)-rW(s),rY(s));}
+  for(let i=N;i>=0;i--){const s=i/N;ctx.lineTo(rX(s)+rW(s),rY(s));}
+  ctx.fill();
+  if(level<.5){
+    ctx.strokeStyle=INK((.5-level)*.7);ctx.lineWidth=1;ctx.beginPath();
+    for(const c of cracks){if(Math.abs(c.off)<frac)continue;const x=rX(c.s)+c.off*rW(c.s),y=rY(c.s),l=(6+28*c.s)*c.l;
+      ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(c.a)*l,y+Math.sin(c.a)*l*.35);ctx.lineTo(x+Math.cos(c.a+.6)*l*1.4,y+Math.sin(c.a+.6)*l*.4);}
+    ctx.stroke();
+  }
+  if(level>.03){
+    ctx.fillStyle='rgba(60,84,98,.10)';ctx.beginPath();
+    for(let i=0;i<=N;i++){const s=i/N;ctx.lineTo(rX(s)-rW(s)*frac,rY(s));}
+    for(let i=N;i>=0;i--){const s=i/N;ctx.lineTo(rX(s)+rW(s)*frac,rY(s));}
+    ctx.fill();
+  }
+  // stones, bare or just breaking the surface
+  for(const st of stones){
+    const x=rX(st.s)+st.off*rW(st.s),y=rY(st.s),r=st.r*(3+20*st.s),edge=Math.abs(st.off)-frac;
+    if(edge>-.05){ctx.fillStyle=INK(.55);ctx.beginPath();ctx.ellipse(x,y,r,r*.6,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=`rgba(${PAPER_RGB},.35)`;ctx.beginPath();ctx.ellipse(x-r*.2,y-r*.22,r*.45,r*.2,0,0,Math.PI*2);ctx.fill();}
+    else if(edge>-.25){ctx.strokeStyle=INK(.3);ctx.lineWidth=.8+st.s;ctx.beginPath();ctx.ellipse(x,y,r*1.3,r*.45,0,Math.PI*1.05,Math.PI*1.95);ctx.stroke();}
+  }
+  // banks: broken dry-brush lines
+  ctx.lineCap='round';
+  for(const side of [-1,1])for(const k of [frac,1]){
+    if(k===1&&level>.9)continue;
+    for(let i=1;i<=N;i++){
+      const s0=(i-1)/N,s1=i/N;if(vnoise(i*.7+side*13+k*5,3)>.7)continue;
+      ctx.strokeStyle=INK(k===1?.18:.55);ctx.lineWidth=k===1?.8+s1*1.5:.6+s1*3.6;
+      ctx.beginPath();ctx.moveTo(rX(s0)+side*rW(s0)*k,rY(s0));ctx.lineTo(rX(s1)+side*rW(s1)*k,rY(s1));ctx.stroke();
+    }
+  }
+  // ripples drift towards us, faster and more of them in spate
+  if(level>.03){
+    const n=Math.floor(8+level*80),sp=.03+level*.14;
+    ctx.strokeStyle=INK(.42);ctx.beginPath();
+    for(let i=0;i<n;i++){
+      const r=ripples[i];r.u+=dt*sp*(.4+r.u);if(r.u>1){r.u=0;r.off=rnd(-.85,.85);}
+      const s=r.u,y=rY(s),x=rX(s)+r.off*rW(s)*frac*.85,l=(4+46*s)*r.l*(.6+level*.6);
+      ctx.moveTo(x-l/2,y);ctx.quadraticCurveTo(x,y-1.5-3*s,x+l/2,y);
+    }
+    ctx.lineWidth=1.3;ctx.stroke();
+    if(rain>0){ctx.strokeStyle=INK(.3);ctx.lineWidth=.8;ctx.beginPath();
+      for(let i=0;i<rain*14;i++){const s=rnd(.2,1),x=rX(s)+rnd(-.9,.9)*rW(s)*frac,y=rY(s),r=1+s*5;ctx.moveTo(x+r,y);ctx.ellipse(x,y,r,r*.35,0,0,Math.PI*2);}
+      ctx.stroke();}
+  }
+}
+function drawTufts(){
+  ctx.strokeStyle=INK(.6);ctx.lineCap='round';ctx.beginPath();
+  for(const g of tufts){
+    for(let k=0;k<g.n;k++){
+      const a=-Math.PI/2+g.sp[k]*1.1,L=(14+k*5)*g.sc,lean=windNow*L*.6+Math.sin(t*3+g.ph+k)*L*(.06+windNow*.12);
+      const tx=g.x+Math.cos(a)*L+lean,ty=g.y+Math.sin(a)*L+Math.abs(lean)*.25;
+      ctx.moveTo(g.x,g.y);ctx.quadraticCurveTo(g.x+Math.cos(a)*L*.5,g.y+Math.sin(a)*L*.5,tx,ty);
+    }
+  }
+  ctx.lineWidth=1.3;ctx.stroke();
+}
+function drawPad(p,x,y,rot){
+  ctx.fillStyle=INK(.07);ctx.beginPath();ctx.ellipse(x,y,p.w*.56,p.h*.62,rot,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle=INK(.6);ctx.lineWidth=1.4;ctx.beginPath();
+  const c=Math.cos(rot),s=Math.sin(rot);
+  for(const n of p.nd){const sx=x+n.x*c-n.y*s,sy=y+n.x*s+n.y*c,a=n.a+rot;ctx.moveTo(sx,sy);ctx.lineTo(sx+Math.cos(a)*n.l,sy+Math.sin(a)*n.l);}
+  ctx.stroke();
+}
+function drawPine(T){
+  const sw=windNow*.15+windNow*.05*Math.sin(t*(1.1+windNow*2.2)+T.ph)+.008*Math.sin(t*.7+T.ph);
+  let x=T.x,y=T.y;const nodes=[],pts=[[x,y]],ws=[T.trunk[0].w*1.15];
+  for(let i=0;i<T.n;i++){
+    const f=(i+1)/T.n,a=T.trunk[i].a+sw*f*f;
+    nodes.push([x,y,a]);x+=Math.cos(a)*T.seg;y+=Math.sin(a)*T.seg;
+    pts.push([x,y]);ws.push(T.trunk[Math.min(i+1,T.n-1)].w*(i===T.n-1?.4:1));
+  }
+  limb(ctx,pts,ws.map(w=>w*1.5),.1);
+  limb(ctx,pts,ws,.82);
+  // bark: a few dry strokes down the trunk
+  ctx.strokeStyle=`rgba(${PAPER_RGB},.35)`;ctx.lineWidth=1.2;ctx.beginPath();
+  for(let i=1;i<pts.length-3;i+=2){const [px,py]=pts[i],w=ws[i]*.25;ctx.moveTo(px-w,py);ctx.lineTo(px-w*.4,py-T.seg*.5);}
+  ctx.stroke();
+  for(const b of T.br){
+    const [bx,by,ta]=nodes[b.i],fl=(windNow*.09+.01)*Math.sin(t*(2.6+windNow*3)+b.ph);
+    let a=ta+b.rel+fl*.5,cx=bx,cy=by;const w0=T.trunk[b.i].w*.5,bp=[[cx,cy]];
+    for(let k=0;k<2;k++){cx+=Math.cos(a)*b.L/2;cy+=Math.sin(a)*b.L/2;bp.push([cx,cy]);a+=b.droop+fl;}
+    limb(ctx,bp,[w0,w0*.55,w0*.2],.78);
+    drawPad(b.pad,cx,cy-b.pad.h*.15,fl*.6+sw*.3);
+  }
+}
+function drawBamboo(B){
+  const sb=windNow*.3+windNow*.07*Math.sin(t*(1.5+windNow*2.5)+B.ph)+.015*Math.sin(t*.9+B.ph);
+  let x=B.x,y=B.y;const nodes=[[x,y,-Math.PI/2]];
+  for(let i=0;i<B.n;i++){
+    const f=(i+1)/B.n,a=-Math.PI/2+B.lean+B.bends[i]+sb*f*f,w=B.w*(1-f*.35);
+    const nx=x+Math.cos(a)*B.segL,ny=y+Math.sin(a)*B.segL;
+    ctx.strokeStyle=INK(.4);ctx.lineCap='butt';ctx.lineWidth=w;
+    ctx.beginPath();ctx.moveTo(x+Math.cos(a)*3,y+Math.sin(a)*3);ctx.lineTo(nx-Math.cos(a)*3,ny-Math.sin(a)*3);ctx.stroke();
+    ctx.strokeStyle=INK(.8);ctx.lineCap='round';ctx.lineWidth=2.4;const px=-Math.sin(a),py=Math.cos(a);
+    ctx.beginPath();ctx.moveTo(nx-px*w*.7,ny-py*w*.7);ctx.quadraticCurveTo(nx,ny+2,nx+px*w*.7,ny+py*w*.7);ctx.stroke();
+    nodes.push([nx,ny,a]);x=nx;y=ny;
+  }
+  ctx.fillStyle=INK(.78);
+  const k=Math.min(.85,windNow*.85);
+  for(const l of B.leaves){
+    const [nx,ny]=nodes[l.i+1];
+    let a=l.side>0?.3+l.r:Math.PI-.3-l.r;
+    a+=(.1-a)*k+Math.sin(t*(5+windNow*6)+l.ph)*(.05+windNow*.16);
+    leaf(ctx,nx,ny,a,l.L*(1-k*.15),l.w);
+  }
+  return nodes;
+}
+function drawSeal(word){
+  ctx.save();
+  ctx.fillStyle=INK(.88);ctx.textAlign='center';ctx.textBaseline='top';
+  ctx.font='64px "Yuji Syuku", serif';
+  let y=34;for(const ch of word){ctx.fillText(ch,78,y);y+=70;}
+  const sy=y+12;ctx.fillStyle='rgba(184,46,34,.9)';ctx.fillRect(52,sy,52,52);
+  ctx.fillStyle=`rgba(${PAPER_RGB},.95)`;ctx.font='38px "Yuji Syuku", serif';ctx.textBaseline='middle';ctx.fillText('森',78,sy+28);
+  for(let i=0;i<26;i++){ctx.fillRect(52+hash2(i,1)*52,sy+hash2(i,2)*52,1.5,1.5);}
+  ctx.restore();
+}
+
+function render(dt){
+  t+=dt;
+  const w=cur.weather,dark=smooth(.25,.95,w),cloud=.15+.85*smooth(.05,.55,w),sunAmt=1-smooth(.12,.42,w);
+  const rain=smooth(.48,.75,w),storm=smooth(.8,.96,w);
+  windNow=Math.min(1.4,cur.wind*(.7+.6*vnoise(t*.7,11.3))+storm*.25);
+
+  ctx.drawImage(paper,0,0);
+  // a vermilion sun
+  if(sunAmt>.01){ctx.fillStyle=`rgba(196,58,40,${.82*sunAmt})`;ctx.beginPath();ctx.arc(1010,150,44,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=`rgba(${PAPER_RGB},${.18*sunAmt})`;for(let i=0;i<20;i++)ctx.fillRect(970+hash2(i,7)*80,110+hash2(i,8)*80,2,2);}
+  // storm wash darkening the sky
+  if(dark>0){const g=ctx.createLinearGradient(0,0,0,HZ);g.addColorStop(0,INK(dark*.5));g.addColorStop(1,INK(dark*.12));ctx.fillStyle=g;ctx.fillRect(0,0,W,HZ+20);}
+  // clouds
+  for(const c of clouds){
+    c.x+=dt*(6+windNow*70)*c.d;if(c.x>W+40)c.x=-c.sc*460-40;
+    const vis=smooth(c.k-.12,c.k+.04,cloud);if(vis<=0)continue;
+    ctx.globalAlpha=Math.min(1,vis*c.a*(.7+dark*1.6));
+    ctx.drawImage(cloudSprites[c.sp],c.x,c.y,460*c.sc,170*c.sc*(1+storm*.4));
+  }
+  ctx.globalAlpha=1;
+  // lightning sits behind the hills
+  if(autoBolt&&storm>0&&!bolt&&Math.random()<storm*dt*.45){bolt=makeBolt();flash=1;}
+  if(flash>.02){ctx.fillStyle=`rgba(252,250,240,${flash*.55})`;ctx.fillRect(0,0,W,HZ+40);}
+  if(bolt){
+    ctx.strokeStyle=INK(.92);ctx.lineCap='round';ctx.lineJoin='round';
+    for(const [pts,lw] of [[bolt.pts,3.2],[bolt.br,1.8]]){ctx.lineWidth=lw;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();}
+    bolt.life-=dt;if(bolt.life<=0){bolt=null;if(Math.random()<.35)flash=Math.max(flash,.6);}
+  }
+  flash*=Math.exp(-dt*6);
+  ctx.drawImage(mtFar,0,0);ctx.drawImage(mtMid,0,0);
+  // mist: rain hides the distance
+  const mist=.12+rain*.6;
+  {const g=ctx.createLinearGradient(0,HZ-260,0,HZ+30);g.addColorStop(0,`rgba(${PAPER_RGB},0)`);g.addColorStop(.7,`rgba(${PAPER_RGB},${mist})`);g.addColorStop(1,`rgba(${PAPER_RGB},${mist*.6})`);ctx.fillStyle=g;ctx.fillRect(0,HZ-260,W,290);}
+  ctx.drawImage(mtNear,0,0);
+  drawRiver(dt,cur.water,rain);
+  drawTufts();
+  updateBirds(dt,storm,rain);drawBirds();
+  drawPine(PINES[0]);
+  drawPine(PINES[1]);
+  let bnodes=[];for(const B of BAMBOO)bnodes=bnodes.concat(drawBamboo(B).slice(-4));
+  // leaves torn off by the wind
+  if(windNow>.5&&flying.length<40&&Math.random()<(windNow-.5)*dt*14){const n=bnodes[Math.floor(Math.random()*bnodes.length)];flying.push({x:n[0],y:n[1],vx:0,a:rnd(0,6),ph:rnd(0,6)});}
+  ctx.fillStyle=INK(.7);
+  for(const f of flying){f.vx+=(windNow*260-f.vx)*dt*1.5;f.x+=f.vx*dt;f.y+=(25+Math.sin(f.ph)*50)*dt;f.ph+=dt*4;f.a+=dt*(3+windNow*4);leaf(ctx,f.x,f.y,f.a,16,3.5);}
+  flying=flying.filter(f=>f.x<W+30&&f.y<H+20);
+  // splashes and chips
+  for(const p of bits){p.vy+=420*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;ctx.beginPath();ctx.arc(p.x,p.y,p.sz,0,Math.PI*2);ctx.fill();}
+  bits=bits.filter(p=>p.life>0);
+  // rain
+  const n=Math.floor((rain*.8+storm*.2)*drops.length),sl=windNow*.55;
+  if(n){ctx.strokeStyle=INK(.2);ctx.lineWidth=1;ctx.lineCap='round';ctx.beginPath();
+    for(let i=0;i<n;i++){const d=drops[i];d.y+=d.v*dt;d.x+=sl*d.v*dt;if(d.y>H+60){d.y=rnd(-80,-10);d.x=rnd(-300,W+20);}
+      ctx.moveTo(d.x,d.y);ctx.lineTo(d.x-sl*d.l,d.y-d.l);}
+    ctx.stroke();}
+  // the whole sheet greys under a storm
+  if(dark>0){ctx.globalCompositeOperation='multiply';const c=Math.round(255*(1-dark*.3));ctx.fillStyle=`rgb(${c},${c},${Math.min(255,c+6)})`;ctx.fillRect(0,0,W,H);ctx.globalCompositeOperation='source-over';}
+  drawSeal(pick(WEATHER,w,2));
+}
+
+/* ---------- UI ---------- */
+function labels(){
+  $('wind_l').textContent=pick(WIND,target.wind);
+  $('water_l').textContent=pick(WATER,target.water);
+  $('birds_l').textContent=Math.round(target.birds*22)+' max';
+  $('weather_l').textContent=pick(WEATHER,target.weather);
+}
+for(const k of ['wind','water','birds','weather'])$(k).addEventListener('input',e=>{target[k]=e.target.value/100;labels();});
+const PRESETS=[
+ ['Still morning',{wind:.04,water:.7,birds:.6,weather:0}],
+ ['Breezy afternoon',{wind:.55,water:.6,birds:.45,weather:.25}],
+ ['Drought',{wind:.2,water:.02,birds:.2,weather:0}],
+ ['Downpour',{wind:.5,water:.85,birds:.1,weather:.75}],
+ ['Thunderstorm',{wind:.95,water:1,birds:0,weather:1}]
+];
+$('presets').innerHTML=PRESETS.map((p,i)=>`<button data-i="${i}">${p[0]}</button>`).join('');
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=PRESETS[b.dataset.i][1];
+  if(live&&!$('manual').checked){$('manual').checked=true;controls();}
+  for(const k in v){target[k]=v[k];$(k).value=Math.round(v[k]*100);}labels();});
+
+/* ---------- live: the same stream as soundscape's scene output ---------- */
+const STREAM=document.body.dataset.stream;
+let live=false,bound=new Set(),lastMsg=0;
+const driven=k=>live&&!$('manual').checked&&bound.has(k);
+function controls(){
+  for(const k of ['wind','water','birds','weather'])$(k).disabled=driven(k);
+  $('couple_w').hidden=live&&!$('manual').checked;
+}
+$('manual').addEventListener('change',controls);
+if(STREAM&&window.EventSource){
+  live=true;$('live').hidden=false;$('manual_w').hidden=false;$('couple').checked=false;
+  const es=new EventSource(STREAM);
+  es.addEventListener('scene',e=>{
+    let m;try{m=JSON.parse(e.data);}catch{return;}
+    lastMsg=performance.now();bound=new Set(Object.keys(m.dials||{}));
+    for(const [k,v] of Object.entries(m.dials||{}))if(k in target&&driven(k)){target[k]=Math.min(1,Math.max(0,+v||0));$(k).value=Math.round(target[k]*100);}
+    $('inputs').textContent=Object.entries(m.inputs||{}).sort().map(([k,v])=>`${k} ${(+v).toFixed(2)}`).join(' · ');
+    controls();labels();
+  });
+  es.addEventListener('sound',e=>{try{onSound(JSON.parse(e.data));}catch{}});
+}
+controls();labels();
+
+/* ---------- loop ---------- */
+let last=performance.now();
+function tick(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(live){
+    const ok=now-lastMsg<5000;
+    $('dot').className=ok?'dot on':'dot';
+    $('status').textContent=!ok?'Waiting for soundscape…':$('manual').checked?'Live, but you have the controls':'Live from soundscape';
+  }
+  if($('couple').checked&&!$('couple_w').hidden){
+    const w=target.weather,r=smooth(.48,.75,w),s=smooth(.8,.96,w),sun=1-smooth(.12,.42,w);
+    const nw=Math.min(1,Math.max(0,target.water+(r*.04+s*.04-sun*.015)*dt));
+    if(Math.abs(nw-target.water)>1e-6){target.water=nw;$('water').value=Math.round(nw*100);labels();}
+  }
+  for(const k in cur)cur[k]+=(target[k]-cur[k])*(1-Math.exp(-dt*RATE[k]));
+  render(dt);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
