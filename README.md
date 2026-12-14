@@ -103,6 +103,7 @@ path, e.g. to play the Wikipedia mapping against simulated data with `--source s
 | `wikipedia[:wikis=enwiki+dewiki]`   | `mappings/wikipedia.yaml`  | internet access; `wikis` limits it to some wikis |
 | `prometheus[:URL][,interval=5s]`    | `mappings/prometheus.yaml` | a Prometheus server; URL defaults to `PROMETHEUS_URL`, else `http://localhost:9090`; it's polled every second unless `interval` says otherwise |
 | `fastly[:service=SID]`              | `mappings/fastly.yaml`     | a token, from `--token` or `FASTLY_API_TOKEN`; the service defaults to `FASTLY_SERVICE_ID` |
+| `sentry[:ORG][,project=a+b][,environment=e][,interval=30s][,listen=:8787][,url=URL]` | `mappings/sentry.yaml` | a token with `org:read`, from `--token` or `SENTRY_AUTH_TOKEN`; the organisation defaults to `SENTRY_ORG`; webhooks also need `SENTRY_CLIENT_SECRET`. See [Sentry](#sentry) |
 | `file:PATH[,format=F][,loop=true][,speed=N]` | whichever fits its metrics, by `--mappings`; `apache` for an access log, `pcap` for a capture | a recording, a log or a capture; see [Replaying recordings](#replaying-recordings) |
 
 With no `--source`, a configured `FASTLY_SERVICE_ID` selects `fastly`, and otherwise the
@@ -118,7 +119,72 @@ simulation is used.
   bare Prometheus. Copy it and point the queries at your own metrics.
 * **fastly**: Fastly's real-time analytics API
   (`https://rt.fastly.com/v1/channel/<service_id>/ts/<timestamp>`), one-second records.
+* **sentry**: an organisation's traffic, errors and latency from Sentry's events API, and, with
+  `listen=`, its webhooks; see below.
 * **file**: replays recorded telemetry; see below.
+
+### Sentry
+
+`--source sentry:ORG` polls Sentry's events API every 30 seconds (`interval=` changes it; 10s is
+the least). It reads the newest complete one-minute bucket, so the sound runs a minute or two
+behind. It needs an auth token with the `org:read` scope, from `--token` or
+`SENTRY_AUTH_TOKEN`. The organisation can come from `SENTRY_ORG` instead of the target.
+
+    SENTRY_AUTH_TOKEN=... go run ./cmd/soundscape --source sentry:my-org
+
+The region defaults to the EU, `url=https://de.sentry.io`. A US organisation adds
+`url=https://us.sentry.io`. `project=` and `environment=` narrow the polled values, with `+`
+between several: `sentry:my-org,project=web+api,environment=production`. A project can be a slug
+or a numeric id. A bad token, organisation or region stops soundscape at startup with Sentry's
+reason. Later failures are logged, and the last values are held.
+
+`listen=` adds webhooks, for issues, errors and alerts as they happen. Set it up like this:
+
+1. In Sentry, go to Settings > Developer Settings > Custom Integrations and create an internal integration.
+2. Give it the `org:read` scope (its token can also serve as `SENTRY_AUTH_TOKEN`).
+3. Set its Webhook URL to a public URL ending in `/webhook`.
+4. Turn on "Alert Action", and subscribe to the `issue` and `error` resources.
+5. Copy its client secret into `SENTRY_CLIENT_SECRET`. Every delivery is checked against it, and
+   an unsigned or wrongly signed one is turned away.
+6. In each alert rule you want to hear, add the action "Send a notification via" the
+   integration. Metric alert rules need it on each trigger.
+
+From a laptop, a [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+tunnel gives that public URL:
+
+    cloudflared tunnel --url http://localhost:8787
+    SENTRY_CLIENT_SECRET=... go run ./cmd/soundscape --source sentry:my-org,listen=:8787
+
+The Webhook URL is then the tunnel's address plus `/webhook`. The receiver answers nothing else.
+
+Webhooks are org-wide: `project=` and `environment=` filter only the polled values. Open metric
+alerts are held in memory, so `alerts_critical` and `alerts_warning` start at 0 again after a
+restart, until Sentry next sends each alert. An alert not heard of for six hours is dropped.
+
+The source's metrics are these. `mappings/sentry.yaml` uses `transactions`, `spans`, `errors`
+and `issues_new`; the others are there for your own mappings.
+
+| Metric | From | Meaning |
+|---|---|---|
+| `transactions` | polling | transactions a second |
+| `spans` | polling | spans a second |
+| `errors` | polling | error events a second |
+| `p95_ms` | polling | 95th percentile transaction duration, in milliseconds |
+| `failure_rate` | polling | the share of transactions that failed, as Sentry gives it |
+| `ingest_delay_s` | polling | how far behind Sentry says its ingestion is, in seconds |
+| `stale_s` | polling | seconds since the newest complete bucket ended; it rises when polls fail or the data stops moving |
+| `issues_new` | webhooks | new issues a second |
+| `issues_regressed` | webhooks | resolved issues that came back, a second |
+| `issues_escalating` | webhooks | issues marked as escalating, a second |
+| `issues_resolved` | webhooks | issues resolved a second |
+| `error_events` | webhooks | error events a second |
+| `error_events_fatal`, `_error`, `_warning`, `_info`, `_debug` | webhooks | the same, by level |
+| `event_alerts` | webhooks | issue alerts fired a second |
+| `alerts_critical` | webhooks | metric alerts open at critical |
+| `alerts_warning` | webhooks | metric alerts open at warning |
+
+The webhook rates are left out of a tick while they are 0. The two alert levels are sent on every
+tick while webhooks are on.
 
 ### Replaying recordings
 
@@ -275,7 +341,7 @@ that builds without their dependencies:
 | `noosc` | the `osc` output |
 | `norecord` | the `file` output, recording WAV and MP3 |
 | `notelemetry` | the `file` source and the `telemetry` output |
-| `nofastly`, `noprometheus`, `nowikipedia` | those sources |
+| `nofastly`, `noprometheus`, `nosentry`, `nowikipedia` | those sources |
 
     go build -tags nohue,nomidi -o soundscape ./cmd/soundscape
 
@@ -477,7 +543,8 @@ mapping can't change, so it isn't watched: `soundscape export` it to edit it.
 
 ## Current state
 
-* four data sources: simulation, Wikipedia live edits, Prometheus, and Fastly real-time analytics
+* five data sources: simulation, Wikipedia live edits, Prometheus, Fastly real-time analytics,
+  and Sentry
 * source-independent themes: mappings bind source metrics to theme inputs, with exponential
   smoothing and log normalisation
 * a Poisson event scheduler: a sound's `rate` is an expected events/second, not a per-tick
@@ -508,6 +575,7 @@ real recordings are ready:
     internal/wikipedia   Wikimedia recent-changes stream source
     internal/prometheus  Prometheus query source
     internal/fastly      Fastly real-time API source
+    internal/sentry      Sentry events API and webhook source
     internal/mapping     mapping files: source metrics -> conditioned theme inputs
     internal/assets      finds themes and mappings, on disk or built in, and exports them
     internal/metrics     smoothing and normalisation
